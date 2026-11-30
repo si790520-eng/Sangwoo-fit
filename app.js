@@ -858,6 +858,7 @@ function exCard(it, i) {
         <div style="margin-top:4px"><span class="tag">${esc(ex.group)}</span>${ex.equip && ex.equip !== ex.group ? `<span class="tag">${esc(ex.equip)}</span>` : ''}${ex.rec ? `<span class="tag">권장 ${esc(recReps(ex))}</span>` : ''}</div></div>
       ${SEL.log.on ? '' : `<button class="mini del" data-act="rmEx" aria-label="운동 삭제" style="width:44px">🗑</button>`}
     </div>
+    ${window.RX ? window.RX.cardHtml(ex, { date: curDate, todaySets: (metrics(ex, it.sets) || {}).sets || 0, id: 'rx-' + i }) : ''}
     ${it.sets.length ? `<div class="set-row hdr"><div style="text-align:center">세트</div><div style="text-align:center">${wLbl}</div><div style="text-align:center">${unitR(ex)}</div><div></div><div></div></div>` : ''}
     <div class="rows">${rows}</div>
     <div class="actions">
@@ -1204,7 +1205,7 @@ function renderExercise(id, sub) {
   const body = $('#exBody');
   if (sub === 'guide') { body.innerHTML = guideHtml(ex); bindGuide(ex); return; }
   if (!s.length) {
-    body.innerHTML = `<div class="empty"><div class="big">📝</div><p>아직 ${esc(ex.name)} 기록이 없어요.</p></div><button class="btn primary block" id="addThis">오늘 기록에 추가</button>`;
+    body.innerHTML = `${window.RX ? window.RX.cardHtml(ex, { date: typeof curDate === 'string' ? curDate : null, id: 'rxRecords' }) : ''}<div class="empty"><div class="big">📝</div><p>아직 ${esc(ex.name)} 기록이 없어요.</p></div><button class="btn primary block" id="addThis">오늘 기록에 추가</button>`;
     $('#addThis').onclick = () => { curDate = todayStr(); addExercise(id); };
     return;
   }
@@ -1219,6 +1220,7 @@ function renderExercise(id, sub) {
   const last = s[s.length - 1];
   const tgt = nextTarget(ex, last.m);
   body.innerHTML = `
+    ${window.RX ? window.RX.cardHtml(ex, { date: last.date, id: 'rxRecords' }) : ''}
     <div class="stat-grid">
       ${opts.map(op => `<div class="stat"><b>${fmt(bestOf(op[0]))}</b><span>${op[0] === 'low' ? op[1] : '최고 ' + op[1].replace('최고 ', '')}(${op[2]})</span></div>`).join('')}
       ${opts.length < 3 ? `<div class="stat"><b>${s.length}</b><span>기록 횟수</span></div>` : ''}
@@ -1263,9 +1265,9 @@ function guideHtml(ex) {
     </div>
     ${window.FORMS ? window.FORMS.guideFigureHtml(ex) : ''}
     ${ex.brand ? brandCardHtml(ex) : ''}
-    <div class="card"><h3 style="margin-top:0">📋 권장 세트/횟수</h3>
+    ${window.RX ? window.RX.guideBlock(ex, { date: (typeof curDate === 'string' ? curDate : null), incHtml: incText(ex) }) : `<div class="card"><h3 style="margin-top:0">📋 권장 세트/횟수</h3>
       <div class="rec"><div><span class="muted small">세트</span><b>${esc(ex.rec.sets)}</b></div><div><span class="muted small">${ex.type === 'time' || ex.type === 'cardio' ? '시간' : '횟수'}</span><b>${esc(recReps(ex))}</b></div><div><span class="muted small">휴식</span><b>${esc(ex.rec.rest)}</b></div></div>
-      <p class="muted small" style="margin:8px 0 0">${incText(ex)}</p></div>
+      <p class="muted small" style="margin:8px 0 0">${incText(ex)}</p></div>`}
     ${window.PT_COACH ? window.PT_COACH.intensityHtml(ex) : ''}
     <div class="card"><h3 style="margin-top:0">✅ 동작 순서</h3><ol>${ex.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol></div>
     <div class="card"><h3 style="margin-top:0">🚫 흔한 실수</h3><ul>${ex.mistakes.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
@@ -1360,7 +1362,7 @@ function renderSettings() {
       <p class="small" style="margin:0">아이폰: 사파리 하단 <b>공유</b> → <b>홈 화면에 추가</b><br>안드로이드: 크롬 메뉴(⋮) → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b><br><span class="muted">한 번 열고 나면 인터넷 없이도 동작해요.</span></p></div>
     <button class="btn block" id="evBtn" style="margin-bottom:12px">📚 계산·음식 데이터 근거 (논문·출처)</button>
     <button class="btn danger block" id="wipe">전체 기록 삭제</button>
-    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v17 · 상우님 전용 💪</p>`;
+    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v18 · 상우님 전용 💪</p>`;
   $('#evBtn').onclick = () => go('#/evidence');
   const fname = () => `fitlog-backup-${todayStr()}.json`;
   const markBackup = () => { db.meta.lastBackup = todayStr(); save(); };
@@ -1434,6 +1436,8 @@ const REFS = [
   { k: 'maeo21', t: 'Maeo S, Huang M, Wu Y, Sakurai H, Kusagawa Y, Sugiyama T, Kanehisa H, Isaka T. Greater hamstrings muscle hypertrophy but similar damage protection after training at long versus short muscle lengths. Med Sci Sports Exerc. 2021;53(4):825–837.', doi: '10.1249/MSS.0000000000002523' },
   { k: 'maeo23', t: 'Maeo S, Wu Y, Huang M, Sakurai H, Kusagawa Y, Sugiyama T, Kanehisa H, Isaka T. Triceps brachii hypertrophy is substantially greater after elbow extension training performed in the overhead versus neutral arm position. Eur J Sport Sci. 2023;23(7):1240–1250.', doi: '10.1080/17461391.2022.2100279' },
   { k: 'wolf23', t: 'Wolf M, Androulakis-Korakakis P, Fisher JP, Schoenfeld BJ, Steele J. Partial vs full range of motion resistance training: a systematic review and meta-analysis. Int J Strength Cond. 2023;3(1).', doi: '10.47206/ijsc.v3i1.182' },
+  { k: 'load17', t: 'Schoenfeld BJ, Grgic J, Ogborn D, Krieger JW. Strength and hypertrophy adaptations between low- vs. high-load resistance training: a systematic review and meta-analysis. J Strength Cond Res. 2017;31(12):3508–3523.', doi: '10.1519/JSC.0000000000002200' },
+  { k: 'rest16', t: 'Schoenfeld BJ, Pope ZK, Benik FM, Hester GM, Sellers J, Nooner JL, Schnaiter JA, Bond-Williams KE, Carter AS, Ross CL, Just BL, Henselmans M, Krieger JW. Longer interset rest periods enhance muscle strength and hypertrophy in resistance-trained men. J Strength Cond Res. 2016;30(7):1805–1812.', doi: '10.1519/JSC.0000000000001272' },
 ];
 const DATA_SRCS = [
   ['농촌진흥청 국가표준식품성분표 제10개정판', '공공데이터포털 15137343 (파일 데이터, 3,310개 식품, 100g당). 일부 항목은 성분표가 국립수산과학원·USDA·일본식품성분표 값을 인용한 것이고, 앱에 원출처를 함께 적었어요.', 'https://www.data.go.kr/data/15137343/fileData.do'],
@@ -1458,6 +1462,7 @@ function renderEvidence() {
       ${t && t.bmr ? `<div class="tip">상우님 현재 값: BMR ${fmt(t.bmr)} → TDEE ${fmt(t.tdee)} → 목표 ${fmt(t.kcal)}kcal</div>` : ''}</div>
     <div class="card ev"><h3>🥩 단백질 목표</h3>
       <p class="small">근력운동을 하는 사람에게 <b>체중 1kg당 1.6~2.2g</b>을 권해요. 49개 연구(1,863명) 메타분석에서 근육 증가 효과는 하루 약 <b>1.62g/kg</b>에서 더 늘지 않았고, 95% 신뢰구간 상한이 약 2.2g/kg이었어요${ref('morton')}. 국제스포츠영양학회(ISSN) 입장문은 운동하는 사람 대부분에게 1.4~2.0g/kg을 권하고, 감량 중에는 더 높은 섭취가 근육 유지에 도움이 될 수 있다고 해요${ref('issn')}. 감량기 보디빌더 대상 리뷰는 제지방량 1kg당 2.3~3.1g을 제안해요${ref('helms')}.</p>
+      <p class="small"><b>체중 증량</b>: 근육이 커지려면 운동이 신호이고, 몸무게가 늘려면 <b>칼로리 잉여</b>(먹는 양이 쓰는 양보다 많은 상태)가 필요해요. 운동만으로 체중이 자동으로 늘지는 않아요. 단백질은 위에서 말한 것처럼 하루 약 1.6g/kg 근처에서 추가 효과가 거의 없어지고, 신뢰구간 상한은 2.2g/kg이에요${ref('morton')}. 앱의 증량 목표는 TDEE의 약 110%예요.</p>
       <p class="small">앱 기본값은 <b>2.0g/kg</b>(감량 중이라 범위 위쪽)이고, 설정에서 1.6~2.2g 중 고를 수 있어요. 지방은 칼로리의 25%, 나머지는 탄수화물로 채워요(앱 기본값).</p></div>
     <div class="card ev"><h3>🐔 닭가슴살 100g에 단백질 36g?</h3>
       <p class="small">맞을 수도, 아닐 수도 있어요. <b>익히면 수분이 빠져 같은 고기가 가벼워지기</b> 때문에, 100g당 단백질은 생것보다 익힌 것이 높아요. 그래서 무게를 <b>익히기 전에 쟀는지, 익힌 뒤에 쟀는지</b>에 맞는 항목을 고르는 게 중요해요.</p>
@@ -1478,6 +1483,9 @@ function renderEvidence() {
       <p class="small"><b>주간 세트</b>: Schoenfeld, Ogborn, Krieger (2017) 메타분석에서, 세트가 많을수록 근육이 더 늘어나는 용량-반응 관계가 나타났고 근육마다 <b>주 10세트 이상</b>이 5세트 미만·5~9세트보다 근비대 효과가 유의하게 컸어요${ref('vol')}. 루틴 화면은 부위마다 <b>주 10~20세트</b>를 참고 범위로 보여 줘요. PT 코치는 대근육(가슴·등·하체) <b>주 10~18세트</b>, 소근육(어깨·팔·코어) <b>주 8~14세트</b>, 한 세션 부위당 <b>4~10세트</b>로 조금 더 타이트하게 안내해요. 이 상한(18·14·10)은 위 연구가 정한 값이 아니라, 용량-반응 경향과 회복 한계를 반영한 실전 코칭 범위예요.</p>
       <p class="small"><b>강도(RIR 1~2)</b>: Robinson 등 (2024) 메타회귀에서는 실패 지점(RIR 0)에 가까울수록 근비대가 조금 더 커지는 경향이 있었어요. 다만 분석이 탐색적이고 RIR을 사후에 추정해서, 정확한 용량-반응은 저자들도 아직 분명하지 않다고 밝혔어요${ref('robinson')}. 앱이 권하는 <b>RIR 1~2(RPE 8~9)</b>는 “실패와 똑같이 좋다”는 연구 결과가 아니라, 실패에 가까운 높은 자극을 유지하면서 피로·관절 부담을 줄이려는 실전 코칭 타협이에요. 더블 프로그레션(횟수 상단을 채운 뒤에만 무게를 올림)도 같은 맥락이에요. 통증·찌릿함은 즉시 중단하고 전문가와 상담하세요. 의학적 진단이 아니에요.</p>
       <p class="small"><b>신장성·장근 길이 자극</b>: 근육이 길게 늘어난 위치에서 힘을 내는 훈련이 근비대에 유리할 수 있다는 연구가 있어요. Maeo 등 (2021)은 시티드 레그컬이 라잉 레그컬보다 햄스트링 근비대가 유의하게 컸다고 보고했어요(전체 햄스트링 부피 +14% vs +9%)${ref('maeo21')}. Maeo 등 (2023)은 오버헤드 트라이셉스 익스텐션이 팔 내린 중립 위치보다 삼두 장두 근비대가 약 1.5배 컸다고 보고했어요${ref('maeo23')}. Wolf 등 (2023)은 <b>International Journal of Strength and Conditioning</b>(스포츠메디슨이 아님) 메타분석에서, 전체적으로는 전체 가동범위가 약간 유리했고, 하위분석에서는 장근 길이에서 수행하는 부분 가동범위가 근비대에 유리할 수 있다고 봤어요. 하위분석 표본이 적어 잠정적 결과예요${ref('wolf23')}. 운동 완료 추천은 이 원리와 해당 논문이 직접 비교한 종목(시티드 레그컬, 오버헤드 익스텐션)을 우선해요.</p>
+      <p class="small" id="evRx"><b>반복 범위</b>: Schoenfeld, Grgic, Ogborn, Krieger (2017) 메타분석에서, 저부하(≤60% 1RM)와 고부하(>60% 1RM) 모두 <b>실패 근처까지</b> 수행하면 근비대는 비슷했고, 1RM 근력은 고부하가 더 컸어요${ref('load17')}. 그래서 앱은 복합 프리웨이트를 6~10회, 머신 복합을 8~12회, 고립을 10~15회(이미 12회 이상이던 종목은 그대로)로 나눠 근비대와 근력 자극을 같이 노려요. 횟수 자체보다 실패에 가까운 노력이 더 중요해요.</p>
+      <p class="small"><b>휴식</b>: Schoenfeld 등 (2016)은 훈련된 남성을 대상으로 세트 사이 휴식 3분과 1분을 비교했을 때, 3분 쪽이 근력(벤치·스쿼트 1RM)과 앞허벅지 근두께 증가가 더 컸어요${ref('rest16')}. 삼두 두께는 3분 쪽이 커지는 경향만 있었어요(p=0.06). 앱은 대근육 복합에 2~3분, 머신·보조 복합에 90초~2분, 고립·코어에 60~90초(코어는 60초)를 권해요. 고립의 짧은 휴식은 이 연구가 고립만 따로 비교한 결과는 아니고, 복합 운동의 3분 우위를 참고한 실전 구분이에요.</p>
+      <p class="small"><b>종목당 세트 수</b>: 종목마다 2~4세트(복합 3~4, 머신·보조 3, 고립·코어 2~3)는 위 논문들이 “이 종목은 반드시 N세트”라고 정한 값이 아니에요. 주간 부위 볼륨(주 10세트 이상, 코칭 상한 대근육 18·소근육 14)${ref('vol')}을 한 세션·한 종목으로 나눈 실전 범위예요. 이번 주 해당 부위가 이미 상한에 가까우면 권장 세트를 하한으로, 부족하면 상한으로 안내해요.</p>
       <p class="small"><b>빈도</b>: 같은 양을 기준으로 부위마다 <b>주 2번 이상</b> 훈련하는 쪽이 주 1번보다 근비대에 유리했어요${ref('freq')}. 그래서 3·4·5회 루틴 모두 큰 부위를 주 2번씩 넣었어요.</p>
       <p class="small"><b>세트 세는 법</b>: 그 부위가 주동근이면 1세트, 보조근이면 0.5세트로 세요. 0.5는 널리 쓰이는 어림 규칙이고 정확한 값은 아니에요. 반복 범위·휴식은 위의 더블 프로그레션 규칙과 같아요(다관절 머신 1분 30초~2분, 고립 1~1분 30초).</p></div>
     <div class="card ev"><h3>🏷️ 짐80·파나타 기구 목록 출처</h3>
@@ -2429,5 +2437,5 @@ route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__fitlog = { get db() { return db; }, overlays: () => ovStack.map(o => o.type), metrics, sessionsFor, isPlateau, plateauInfo, progRange, minInc, pct: (id, m) => pctValue(exById(id), m), nextTarget, calcTargets, dayTotals, parsePaste, foodById, macrosFor, searchFoods, filterEx, exById, keyMetrics, weeklySets, buildTpl, RT_TPL, pickSlot, swapCands, targetSets, normRoutine, myBrands, myGym, rtVisible, GYMS: window.GYMS, buildReview, reviewFoodOf, pickDietFixes, loggedWeeklySets, pickReviewEx, reviewStall, DAIRY_RE, PT: window.PT_COACH };
+window.__fitlog = { get db() { return db; }, overlays: () => ovStack.map(o => o.type), metrics, sessionsFor, isPlateau, plateauInfo, progRange, minInc, pct: (id, m) => pctValue(exById(id), m), nextTarget, calcTargets, dayTotals, parsePaste, foodById, macrosFor, searchFoods, filterEx, exById, keyMetrics, weeklySets, buildTpl, RT_TPL, pickSlot, swapCands, targetSets, normRoutine, myBrands, myGym, rtVisible, GYMS: window.GYMS, buildReview, reviewFoodOf, pickDietFixes, loggedWeeklySets, pickReviewEx, reviewStall, DAIRY_RE, PT: window.PT_COACH, RX: window.RX };
 })();
