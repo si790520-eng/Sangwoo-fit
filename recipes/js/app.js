@@ -85,8 +85,9 @@
   const backBtn = document.getElementById("back");
   const toastEl = document.getElementById("toast");
   let toastT = 0;
-  let cat = sessionStorage.getItem("recipes.cat") || "한식";
-  if (!CATS.includes(cat)) cat = "한식";
+  let cat = sessionStorage.getItem("recipes.cat") || "전체";
+  if (cat !== "전체" && !CATS.includes(cat)) cat = "전체";
+  let sortMode = sessionStorage.getItem("recipes.sort") || "can";
   let q = "";
   let recOffset = Number(sessionStorage.getItem("recipes.rec.offset") || 0) || 0;
   let recHigh = sessionStorage.getItem("recipes.rec.high") === "1";
@@ -462,24 +463,29 @@
     return names;
   }
 
-  function listHtml(items, fridge) {
-    if (!items.length) return `<div class="empty"><p>이 분류에서 찾는 요리가 없어요.</p><p class="note">다른 분류 탭을 눌러 보세요.</p></div>`;
-    return items.map(r => {
-      const t = tally(r, fridge);
-      const miss = t.missing.slice(0, 3).map(i => i.name).join(", ");
-      const more = t.missing.length > 3 ? ` 외 ${t.missing.length - 3}` : "";
-      const line = t.missing.length
-        ? `<p class="miss-line">없는 재료 ${t.missing.length} · ${esc(miss)}${esc(more)}</p>`
-        : `<p class="miss-line" style="color:var(--good)">재료가 냉장고에 있어요</p>`;
-      const main = t.mains.length ? `<p class="meta">주요 재료 ${t.ownedMain}/${t.mains.length}</p>` : "";
-      return card(r, main + line);
-    }).join("");
-  }
+  const LIST_TABS = [["전체", "전체"], ["한식", "한식"], ["양식", "양식"], ["중식", "중식"], ["일식", "일식"], ["고단백", "고단백·밀프렙"]];
   function filteredRecipes() {
     const ql = norm(q.trim());
-    let items = allRecipes().filter(r => r.cat === cat);
+    let items = allRecipes().filter(r => cat === "전체" || r.cat === cat);
     if (!ql) return items;
     return items.filter(r => norm([r.title, r.blurb, (r.keywords || []).join(" "), (r.ingredients || []).map(i => i.name + (i.amount || "")).join(" "), (r.steps || []).map(s => s.text).join(" ")].join(" ")).includes(ql));
+  }
+  function listRows(items, fridge) {
+    const scored = items.map(r => ({ r, s: scoreRecipe(r, fridge) }));
+    if (sortMode === "protein") scored.sort((a, b) => b.s.protein - a.s.protein || a.r.title.localeCompare(b.r.title, "ko"));
+    else if (sortMode === "fast") scored.sort((a, b) => a.s.minutes - b.s.minutes || a.r.title.localeCompare(b.r.title, "ko"));
+    else scored.sort((a, b) => Number(b.s.have > 0) - Number(a.s.have > 0) || a.s.missing.length - b.s.missing.length || b.s.pct - a.s.pct || b.s.protein - a.s.protein);
+    if (!scored.length) return `<p class="empty">찾는 요리가 없어요.</p>`;
+    return scored.map(({ r, s }) => {
+      const kcal = (String(r.kcal).match(/\d+/) || ["—"])[0];
+      const protein = (String(r.protein).match(/\d+/) || ["—"])[0];
+      const time = String(r.time || "").replace(/^약\s*/, "");
+      const catLabel = r.cat === "고단백·밀프렙" ? "고단백" : r.cat;
+      return `<button class="rowcard" type="button" data-id="${esc(r.id)}">
+        <span class="rowtop"><b>${esc(r.title)}</b><em>${s.pct}%</em></span>
+        <span class="rowmeta">${esc(catLabel)} · ${esc(time)} · ${kcal}kcal · 단백질 ${protein}g <i class="est">추정치</i></span>
+      </button>`;
+    }).join("");
   }
   function bindCards(root) {
     (root || view).querySelectorAll("[data-id]").forEach(b => b.onclick = () => go("#/r/" + b.dataset.id));
@@ -627,20 +633,24 @@
     backBtn.hidden = true;
     tabOn("list");
     const fridge = loadFridge();
-    const counts = Object.fromEntries(CATS.map(c => [c, allRecipes().filter(r => r.cat === c).length]));
+    const counts = Object.fromEntries(LIST_TABS.map(([, value]) => [value, value === "전체" ? allRecipes().length : allRecipes().filter(r => r.cat === value).length]));
+    const sorts = [["can", "만들 수 있는 순"], ["protein", "단백질 높은 순"], ["fast", "빠른 순"]];
     view.innerHTML = `
       ${recHero(fridge)}
-      <input class="search" id="q" placeholder="${esc(cat)}에서 검색" value="${esc(q)}" enterkeyhint="search" autocomplete="off">
-      <div class="tabs" role="tablist">${CATS.map(c => `<button class="tab${c === cat ? " on" : ""}" type="button" data-cat="${esc(c)}" role="tab" aria-selected="${c === cat}">${esc(c)}<small>${counts[c]}</small></button>`).join("")}</div>
-      <div id="results">${listHtml(filteredRecipes(), fridge)}</div>
+      <input class="search" id="q" placeholder="요리 검색" value="${esc(q)}" enterkeyhint="search" autocomplete="off">
+      <div class="tabs" role="tablist">${LIST_TABS.map(([label, value]) => `<button class="tab${value === cat ? " on" : ""}" type="button" data-cat="${esc(value)}" role="tab" aria-selected="${value === cat}">${esc(label)}<small>${counts[value]}</small></button>`).join("")}</div>
+      <div class="sortrow">${sorts.map(([id, label]) => `<button type="button" class="qchip${sortMode === id ? " on" : ""}" data-sort="${id}">${label}</button>`).join("")}</div>
+      <div id="results">${listRows(filteredRecipes(), fridge)}</div>
       <button class="btn block" type="button" id="addBtn" style="margin-top:6px">+ 내 레시피 추가</button>
       <p class="note" style="text-align:center;margin-top:12px">기록은 이 폰에만 저장돼요. 설정에서 옮기거나 지울 수 있어요.</p>`;
     bindRec(fridge);
     const box = $("#q");
     let composing = false;
+    const paintRows = () => { $("#results").innerHTML = listRows(filteredRecipes(), loadFridge()); bindCards($("#results")); };
     box.addEventListener("compositionstart", () => { composing = true; });
-    box.addEventListener("compositionend", () => { composing = false; q = box.value; $("#results").innerHTML = listHtml(filteredRecipes(), loadFridge()); bindCards($("#results")); });
-    box.addEventListener("input", () => { if (composing) return; q = box.value; $("#results").innerHTML = listHtml(filteredRecipes(), loadFridge()); bindCards($("#results")); });
+    box.addEventListener("compositionend", () => { composing = false; q = box.value; paintRows(); });
+    box.addEventListener("input", () => { if (composing) return; q = box.value; paintRows(); });
+    view.querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { sortMode = b.dataset.sort; sessionStorage.setItem("recipes.sort", sortMode); listView(); });
     view.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { cat = b.dataset.cat; sessionStorage.setItem("recipes.cat", cat); listView(); });
     bindCards($("#results"));
     $("#addBtn").onclick = () => go("#/new");
@@ -648,6 +658,37 @@
     if (hide) hide.onclick = () => { localStorage.setItem(INTRO_KEY, "1"); listView(); };
   }
 
+  function shortHome(ing) {
+    if (ing.qty == null || ing.water || !Kit) return "";
+    const first = String(Kit.household(ing, measureMode())).split(" · ")[0];
+    if (/^\d/.test(first) && first.length < 12 && !/숟|컵|잔|줌/.test(first)) return "";
+    return first;
+  }
+  function heatShort(heat) {
+    const p = Kit.parseHeat(heat || "");
+    if (p.levels && p.levels.length) return p.levels.join(" → ");
+    const text = String(heat || "");
+    const temp = text.match(/(\d+)\s*°C/);
+    if (/에어프라이어/.test(text)) return temp ? "에어프라이어 " + temp[1] + "°C" : "에어프라이어";
+    if (/오븐/.test(text)) return temp ? "오븐 " + temp[1] + "°C" : "오븐";
+    if (/전자레인지/.test(text)) return "전자레인지";
+    if (/밥솥|취사/.test(text)) return "밥솥";
+    if (/불 끄기/.test(text)) return "불 끄기";
+    if (/불 없음/.test(text)) return "불 없음";
+    if (/냉장/.test(text)) return "냉장";
+    return text || "불 없음";
+  }
+  function stepBits(s) {
+    if (s.action) return { action: s.action, cue: s.cue || "" };
+    const text = s.text || "";
+    const idx = text.indexOf(". ");
+    if (idx > 6 && idx < text.length - 2) return { action: text.slice(0, idx + 1), cue: text.slice(idx + 2) };
+    return { action: text, cue: "" };
+  }
+  function bigNum(s) {
+    const m = String(s || "").match(/(\d+(?:\.\d+)?)/);
+    return m ? m[1] : "—";
+  }
   function detailView(id) {
     const r = findRecipe(id);
     if (!r) { go("#/"); return; }
@@ -655,55 +696,69 @@
     backBtn.hidden = false;
     tabOn("");
     const fridge = loadFridge();
-    const t = tally(r, fridge);
-    const mode = measureMode();
-    const ings = (r.ingredients || []).map(i => {
-      const home = i.qty != null ? `<div class="home">${esc(Kit.household(i, mode))}</div>` : "";
-      const cut = i.cut ? `<a class="chip info" href="#/cuts/${encodeURIComponent(i.cut)}">${esc(i.cut)}</a>` : "";
-      if (i.water) return `<div class="ing"><span class="dot"></span><div><div class="nm">${esc(i.name)} <span class="chip">물 · 비교 안 함</span> ${cut}</div><div class="amt">${esc(i.amount)}</div>${home}${i.note ? `<div class="sub">${esc(i.note)}</div>` : ""}</div></div>`;
-      const owned = hasIng(fridge, i);
-      const cls = i.optional ? "opt" : owned ? "have" : "lack";
-      const tag = i.optional ? (owned ? "선택 · 있음" : "선택 · 없음") : owned ? "있음" : "없음";
-      const chip = owned ? "good" : i.optional ? "info" : "miss";
-      return `<div class="ing"><span class="dot ${cls}"></span><div><div class="nm">${esc(i.name)} <span class="chip ${chip}">${tag}</span>${i.main ? ` <span class="chip">주요</span>` : ""} ${cut}</div><div class="amt">${esc(i.amount)}</div>${home}${i.note ? `<div class="sub">${esc(i.note)}</div>` : ""}</div></div>`;
+    const ings = r.ingredients || [];
+    const row = (i, idx) => {
+      const owned = i.water ? true : hasIng(fridge, i);
+      const cls = i.water || i.optional ? "" : owned ? "have" : "lack";
+      const home = shortHome(i);
+      return `<tr>
+        <td><label class="ingcheck"><input type="checkbox"><i class="dot ${cls}"></i><span>${esc(i.name)}${i.optional ? " <small>선택</small>" : ""}</span></label></td>
+        <td>${esc(i.amount || "—")}${home ? `<span class="hm">${esc(home)}</span>` : ""}</td>
+      </tr>`;
+    };
+    const mains = ings.filter(i => !isSeasoning(i));
+    const seas = ings.filter(i => isSeasoning(i));
+    const table = rows => `<table class="ingtable"><thead><tr><th>재료</th><th>양</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const steps = (r.steps || []).map((s, i) => {
+      const bits = stepBits(s);
+      const fig = (s.cuts || []).filter(Boolean).map(name => Kit.cutFigure(name)).join("");
+      return `<li class="sline">
+        <p class="stepact"><b>${i + 1}</b> ${esc(bits.action)}</p>
+        <p class="mini"><span>${esc(heatShort(s.heat))}</span><span>${esc(s.time || "")}</span></p>
+        ${bits.cue ? `<p class="cue">${esc(bits.cue)}</p>` : ""}
+        ${fig ? `<button type="button" class="linkish" data-cut="${i}">썰기 그림</button><div class="cutbox" id="cut${i}" hidden>${fig}</div>` : ""}
+      </li>`;
     }).join("");
-    const cuts = cutsOf(r);
-    const strip = cuts.length ? `<h3 class="section">이 요리의 썰기</h3><div class="cut-strip">${cuts.map(name => Kit.cutFigure(name)).join("")}</div>` : "";
-    const steps = (r.steps || []).map((s, i) => `<div class="step"><div class="num">${i + 1}</div><div>
-      ${Kit.heatBadges(s.heat)}
-      <div class="pills"><span class="pill time">${esc(s.time)}</span></div>
-      <div>${esc(s.text)}</div>
-      ${(s.cuts || []).map(name => Kit.cutFigure(name)).join("")}
-    </div></div>`).join("");
     const st = r.storage || {};
+    const timeLabel = String(r.time || "").replace(/^약\s*/, "");
     view.innerHTML = `
-      <div class="kicker"><span class="chip">${esc(r.cat)}</span>${r.own ? `<span class="chip own">평소 메뉴</span>` : ""}${r.custom ? `<span class="chip info">내가 추가</span>` : ""}</div>
-      <p class="meta" style="margin:0 0 8px">${esc(r.blurb || "")}</p>
-      <p class="meta">인분 ${esc(r.servings)} · ${esc(r.time)} · 기준 ${esc(r.basis)}</p>
-      ${macroBox(r)}
-      ${segHtml()}
-      <p class="note">계량스푼 1큰술 = 15ml. 밥숟가락 1개 = 10–12ml. 둘은 같은 숟가락이 아니에요.</p>
-      ${r.riceNote ? `<p class="note" style="margin:8px 0 0">${esc(r.riceNote)}</p>` : ""}
-      ${t.missing.length ? `<p class="miss-line">없는 재료: ${esc(t.missing.map(i => i.name).join(", "))}</p>` : `<p class="miss-line" style="color:var(--good)">냉장고 재료로 바로 만들 수 있어요</p>`}
-      ${r.budget ? `<p class="note">${esc(r.budget)}</p>` : ""}
-      ${r.tools ? `<p class="note">도구 · ${esc(r.tools.join(" · "))}</p>` : ""}
-      ${strip}
-      <h3 class="section">재료</h3>
-      <div class="card" style="padding-top:4px;padding-bottom:4px">${ings}</div>
-      <button class="btn primary block" type="button" id="cookBtn">요리 완료 · 냉장고에서 빼기</button>
-      <h3 class="section">단계별 조리법</h3>
-      ${steps}
-      <h3 class="section">보관법</h3>
-      <div class="store">
-        <div><b>냉장</b>${esc(st.fridge || "—")}</div>
-        <div><b>냉동</b>${esc(st.freezer || "—")}</div>
-        <div><b>데우기</b>${esc(st.reheat || "—")}</div>
+      <section class="summary" aria-label="${esc(r.title)}">
+        <div class="sumnums">
+          <div><b>${esc(timeLabel)}</b><span>총 시간</span></div>
+          <div><b>${bigNum(r.serves || r.servings)}</b><span>인분</span></div>
+          <div><b>${bigNum(r.kcal)}</b><span>kcal 추정치</span></div>
+          <div><b>${bigNum(r.protein)}g</b><span>단백질 추정치</span></div>
+        </div>
+      </section>
+      <div class="sumtools">
+        <button type="button" class="linkish" id="togMeasure">${measureMode() === "life" ? "밥숟가락으로 보는 중" : "계량스푼으로 보는 중"}</button>
       </div>
-      ${r.tip ? `<h3 class="section">메모</h3><div class="tip">${esc(r.tip)}</div>` : ""}
+      <h3 class="section">재료</h3>
+      ${table(mains.map((i, n) => row(i, n)).join(""))}
+      ${seas.length ? `<h3 class="section">양념</h3>${table(seas.map((i, n) => row(i, n)).join(""))}` : ""}
+      <h3 class="section">순서</h3>
+      <ol class="steps">${steps}</ol>
+      <details class="fold">
+        <summary>팁 · 보관</summary>
+        ${r.tip ? `<p>${esc(r.tip)}</p>` : ""}
+        ${r.riceNote ? `<p>${esc(r.riceNote)}</p>` : ""}
+        ${r.budget ? `<p>${esc(r.budget)}</p>` : ""}
+        ${r.tools ? `<p>도구 · ${esc(r.tools.join(" · "))}</p>` : ""}
+        <p><b>냉장</b> ${esc(st.fridge || "—")}</p>
+        <p><b>냉동</b> ${esc(st.freezer || "—")}</p>
+        <p><b>데우기</b> ${esc(st.reheat || "—")}</p>
+      </details>
       ${r.custom ? `<div class="row" style="margin-top:14px"><button class="btn" type="button" id="edit">수정</button><button class="danger" type="button" id="del">삭제</button></div>` : ""}
-      <p class="note" style="margin-top:14px">칼로리·단백질 숫자는 추정치예요. 기름을 얼마나 남기는지, 국물을 남기는지에 따라 달라요.</p>`;
-    bindSeg(() => detailView(id));
+      <div class="cooksticky"><button class="btn primary block" type="button" id="cookBtn">요리 완료</button></div>`;
+    $("#togMeasure").onclick = () => { localStorage.setItem(MEASURE_KEY, measureMode() === "life" ? "spoon" : "life"); detailView(id); };
+    view.querySelectorAll("[data-cut]").forEach(b => b.onclick = () => {
+      const box = $("#cut" + b.dataset.cut);
+      const open = box.hidden;
+      box.hidden = !open;
+      b.textContent = open ? "썰기 그림 닫기" : "썰기 그림";
+    });
     $("#cookBtn").onclick = () => openCook(r);
+    view.classList.add("has-cook");
     if (r.custom) {
       $("#edit").onclick = () => go("#/edit/" + r.id);
       $("#del").onclick = () => {
@@ -1322,6 +1377,8 @@
     };
   }
   function route() {
+    view.classList.remove("has-cook");
+    window.scrollTo(0, 0);
     const h = location.hash || "#/";
     const parts = h.replace(/^#\/?/, "").split("/").filter(Boolean);
     const head = parts[0] || "";
