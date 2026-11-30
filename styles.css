@@ -281,3 +281,14 @@ details.guide summary{cursor:pointer;font-weight:700;font-size:14px}
 .he-ref{white-space:nowrap}
 .pt-rec .he-top{margin-bottom:2px}
 .pt-rec .he-why{text-align:left;margin-top:4px}
+
+/* 종목별 권장 처방 */
+.rx-box{margin:8px 0 6px;padding:8px 10px;border-radius:10px;background:rgba(74,222,128,.06);border:1px solid rgba(74,222,128,.18)}
+.rx-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+.rx-line b{font-weight:700}
+.rx-prog{font-size:12px;font-weight:700;color:#fbbf24;background:rgba(251,191,36,.12);padding:1px 7px;border-radius:99px}
+.rx-prog.ok{color:#4ade80;background:rgba(74,222,128,.16)}
+.rx-hint{margin:4px 0 0;line-height:1.4}
+.rx-ev{white-space:nowrap}
+#rxGuide .rec{grid-template-columns:repeat(4,1fr)}
+@media (max-width:360px){#rxGuide .rec{grid-template-columns:repeat(2,1fr)}}
