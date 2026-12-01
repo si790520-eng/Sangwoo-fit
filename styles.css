@@ -292,3 +292,8 @@ details.guide summary{cursor:pointer;font-weight:700;font-size:14px}
 .rx-ev{white-space:nowrap}
 #rxGuide .rec{grid-template-columns:repeat(4,1fr)}
 @media (max-width:360px){#rxGuide .rec{grid-template-columns:repeat(2,1fr)}}
+
+.src-tag.est{background:#3a2e1a;color:#f0d389}
+.ingbox{margin-top:8px;padding:10px;border-radius:10px;background:#1a1f27}
+.ingbox ul{margin:6px 0 0;padding-left:18px}
+.ingbox li{margin:4px 0;line-height:1.4}

@@ -70,7 +70,7 @@ def fat_adjustment(spec):
     rendered = fat_raw - fat_in_meat
     keep = spec['keep_tbsp'] * spec['oil_g_per_tbsp']
     discarded = rendered - keep
-    assert discarded > 0, ('렌더링 지방이 남긴 2큰술보다 적어요', rendered, keep)
+    assert discarded > 0, (f"렌더링 지방이 남긴 {spec['keep_tbsp']:g}큰술보다 적어요", rendered, keep)
     disc = scale(oil, discarded)
     per = spec['servings']
     return {
@@ -85,7 +85,7 @@ def fat_adjustment(spec):
         'note': (f"삼겹살 생것 {batch:g}g 단백질 {protein_batch:.2f}g이 "
                  f"구운것(팬) 100g당 단백질 {cooked['p']}g 과 같다고 보면 익힌 무게 {cooked_wt:.1f}g, "
                  f"살에 남은 지방 {fat_in_meat:.2f}g, 녹아 나온 기름 {rendered:.2f}g. "
-                 f"2큰술({keep:g}g, 핏로그 기름 1큰술={spec['oil_g_per_tbsp']}g)을 남기고 "
+                 f"{spec['keep_tbsp']:g}큰술({keep:g}g, 핏로그 기름 1큰술={spec['oil_g_per_tbsp']}g)을 남기고 "
                  f"{discarded:.2f}g의 돼지기름을 버린 것으로 계산(3인분 나눔)."),
     }
 
@@ -166,7 +166,7 @@ def main():
                   f"[{ing['src']} {ing['srcName']} {ing['per100']}]")
         if adj:
             d = adj['per_serving']
-            print(f"  {'(버린 돼지기름)':16s} {-adj['discarded_g']/3:7.2f}g  →  {-d['k']:7.2f}kcal  "
+            print(f"  {'(버린 돼지기름)':16s} {-adj['discarded_g']/rec['fat_render']['servings']:7.2f}g  →  {-d['k']:7.2f}kcal  "
                   f"P{-d['p']:.2f} C{-d['c']:.2f} F{-d['f']:.2f}")
             print('  ', adj['note'])
         print(f"  {'합계':16s}          →  {food['k']:7.1f}kcal  P{food['p']:.2f} C{food['c']:.2f} F{food['f']:.2f}")
@@ -183,6 +183,13 @@ def main():
         "(function () {\n"
         "  if (!window.FOOD_CATS) window.FOOD_CATS = [];\n"
         "  if (!window.FOOD_CATS.includes('내 요리')) window.FOOD_CATS.unshift('내 요리');\n"
+        "  var recs = {};\n"
+        "  (window.HOME_RECIPES || []).forEach(function (r) { recs[r.id] = r; });\n"
+        "  (window.HOME_FOODS || []).forEach(function (f) {\n"
+        "    var r = recs[f.id];\n"
+        "    if (r && r.ingredients) f.ingredients = r.ingredients;\n"
+        "    if (r && r.fat_render && r.fat_render.note) f.fatNote = r.fat_render.note;\n"
+        "  });\n"
         "  window.FOODS = (window.FOODS || []).concat(window.HOME_FOODS);\n"
         "})();\n"
     )

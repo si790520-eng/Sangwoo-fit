@@ -1362,7 +1362,7 @@ function renderSettings() {
       <p class="small" style="margin:0">아이폰: 사파리 하단 <b>공유</b> → <b>홈 화면에 추가</b><br>안드로이드: 크롬 메뉴(⋮) → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b><br><span class="muted">한 번 열고 나면 인터넷 없이도 동작해요.</span></p></div>
     <button class="btn block" id="evBtn" style="margin-bottom:12px">📚 계산·음식 데이터 근거 (논문·출처)</button>
     <button class="btn danger block" id="wipe">전체 기록 삭제</button>
-    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v18 · 상우님 전용 💪</p>`;
+    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v19 · 상우님 전용 💪</p>`;
   $('#evBtn').onclick = () => go('#/evidence');
   const fname = () => `fitlog-backup-${todayStr()}.json`;
   const markBackup = () => { db.meta.lastBackup = todayStr(); save(); };
@@ -1621,7 +1621,7 @@ function foodSub(f) {
   if (!per100(f)) return `${esc(f.serving)} · ${fmt(f.kcal)}kcal · 단백질 ${fmt(f.protein)}g`;
   const p = (f.por || [])[0], g = p ? p[1] : (f.each ? 1 : 100), m = macrosFor(f, g);
   const kcalTxt = m.kcal != null && m.kcal >= 10 ? Math.round(m.kcal).toLocaleString('ko-KR') : fmtMac(m.kcal);
-  return `${p ? esc(porLbl(f, p)) : (f.each ? '1회' : `100${uOf(f)}`)} ${kcalTxt}kcal · 단 ${fmtProtein(m.protein, f)}g <span class="src-tag${f.cat==='내 요리'?' home':''}">${esc(f.src || '')}${f.pEst || f.est ? '·추정' : ''}</span>`;
+  return `${p ? esc(porLbl(f, p)) : (f.each ? '1회' : `100${uOf(f)}`)} ${kcalTxt}kcal · 단 ${fmtProtein(m.protein, f)}g <span class="src-tag${f.cat==='내 요리'?' home':''}${f.pEst || f.est ? ' est':''}">${esc(f.src || '')}${f.pEst || f.est ? ' · 추정' : ''}${f.cat==='내 요리' ? ' · 내 요리' : ''}</span>`;
 }
 function fmtProtein(n, f) {
   const base = fmtMac(n);
@@ -1730,6 +1730,8 @@ function searchFoods(q, list = allFoods()) {
   for (const f of list) {
     const n = norm(f.name), a = norm(f.aka) + norm(f.cat), words = String(f.aka || '').toLowerCase().split(/\s+/);
     let sc = n === s ? 0 : words.includes(s) ? 1 : n.startsWith(s) ? 2 : n.includes(s) ? 3 : a.includes(s) ? 4 : -1;
+    // '치토스'가 '프렌치토스트' 한가운데에 들어가는 오탐을 빼요.
+    if (sc >= 0 && s === '치토스' && !n.includes('치토스') && !a.replace(/토스트/g, '').includes('치토스')) sc = -1;
     if (sc < 0 && choOnly) {
       const cn = choStr(f.name), ca = choStr(f.aka || '');
       if (cn.includes(s) || ca.includes(s)) sc = 5;
@@ -1738,26 +1740,34 @@ function searchFoods(q, list = allFoods()) {
     const bare = n.replace(/^(버거킹|맥도날드|롯데리아|스타벅스)/, '');
     const exactBare = bare === s ? 0 : 1;
     const setPen = (!s.includes('세트') && n.includes('세트')) ? 1 : 0;
-    scored.push([sc, exactBare, setPen, n.length, scored.length, f]);
+    const ingPen = ((f.cat === '재료' || f.ing) && sc >= 3) ? 1 : 0;
+    const stateBoost = (/생것|삶은 것|구운 것|팬에 구운/.test(f.name) && (n === s || n.startsWith(s))) ? 0 : 1;
+    scored.push([sc, stateBoost, ingPen, exactBare, setPen, n.length, scored.length, f]);
   }
-  return scored.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3] || x[4] - y[4]).map(x => x[5]);
+  return scored.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3] || x[4] - y[4] || x[5] - y[5] || x[6] - y[6]).map(x => x[7]);
 }
 function openFoodPicker(meal) {
   let q = '';
   let cat = foodCat || (recentFoods().length ? '최근' : '전체');
   const chips = ['최근', '즐겨찾기', '내 음식', '전체', ...window.FOOD_CATS];
+  const isIng = f => f && (f.cat === '재료' || f.ing);
+  const dishOnly = list => list.filter(f => !isIng(f));
   openSheet(`<h2>${meal}에 음식 추가</h2>
-    <input class="search" id="fq" placeholder="음식 검색 (예: 에그타르트, 휘낭시에, 아메리카노)" autocomplete="off">
+    <input class="search" id="fq" placeholder="음식 검색 (예: 치토스, 간장삼겹조림, 구운계란)" autocomplete="off">
     <div class="chips" id="fc"></div><div id="fl"></div>
-    <button class="btn block" id="fcustom" style="margin-top:6px">✏️ 목록에 없어요 · 직접 입력</button>`, body => {
+    <button class="btn primary block" id="fcustom" style="margin-top:10px">＋ 직접 추가</button>
+    <p class="muted small" style="margin:8px 4px 0">목록에 없으면 이름·칼로리·단백질을 넣어 직접 추가할 수 있어요. 재료만 보려면 ‘재료’ 탭을 누르세요.</p>`, body => {
     let shown = [];
     const draw = () => {
       $('#fc', body).innerHTML = chips.map(c => `<button class="chip ${c === cat ? 'on' : ''}" data-c="${c}">${c}</button>`).join('');
-      let list = cat === '최근' ? recentFoods() : cat === '즐겨찾기' ? db.favFoods.map(foodById).filter(Boolean) : cat === '내 음식' ? db.customFoods : cat === '전체' ? allFoods() : allFoods().filter(f => f.cat === cat);
+      let list = cat === '최근' ? recentFoods() : cat === '즐겨찾기' ? db.favFoods.map(foodById).filter(Boolean) : cat === '내 음식' ? db.customFoods : cat === '전체' ? dishOnly(allFoods()) : allFoods().filter(f => f.cat === cat);
       if (q) list = searchFoods(q);
       shown = list;
+      const emptyHint = cat === '즐겨찾기' && !q ? '음식을 추가할 때 ⭐를 누르면 여기 모여요.' : cat === '최근' && !q ? '최근 먹은 음식이 여기 표시돼요.' : (q ? `‘${esc(q)}’가 목록에 없어요.` : '찾는 음식이 없어요.');
       $('#fl', body).innerHTML = list.slice(0, q ? 400 : 120).map((f, i) => `<button class="list-item" data-k="${i}"><div><div class="t">${db.favFoods.includes(f.id) ? '⭐ ' : ''}${esc(f.name)}</div><div class="s">${foodSub(f)}</div></div><span class="chev">＋</span></button>`).join('')
-        || `<div class="empty" style="padding:20px">${cat === '즐겨찾기' && !q ? '음식을 추가할 때 ⭐를 누르면 여기 모여요.' : cat === '최근' && !q ? '최근 먹은 음식이 여기 표시돼요.' : '찾는 음식이 없어요. 아래에서 직접 입력해 주세요.'}</div>`;
+        || `<div class="empty" style="padding:20px">${emptyHint}<div><button type="button" class="btn primary" id="femptyAdd" style="margin-top:12px">＋ 직접 추가</button></div></div>`;
+      const emptyBtn = body.querySelector('#femptyAdd');
+      if (emptyBtn) emptyBtn.onclick = () => openCustomFood(meal, q);
     };
     draw();
     $('#fq', body).addEventListener('input', e => { q = e.target.value.trim(); draw(); });
@@ -1770,6 +1780,19 @@ function openFoodPicker(meal) {
     $('#fcustom', body).onclick = () => openCustomFood(meal, q);
   });
 }
+function ingHtml(f) {
+  const ings = f && f.ingredients;
+  if (!ings || !ings.length) return '';
+  const rows = ings.map(i => {
+    const g = i.show_g != null ? i.show_g : i.g;
+    const tb = (i.tbsp != null && i.tbsp !== '') ? ` (${fmt(i.tbsp)}큰술)` : '';
+    const assume = i.assume ? ` · ${esc(i.assume)}` : '';
+    const ck = i.contrib ? `${fmtMac(i.contrib.k)}kcal · 단 ${fmtMac(i.contrib.p)}g` : '';
+    return `<li>${esc(i.label)} ${fmt(g)}g${tb} — ${ck} (${esc(i.src || '')})${assume}</li>`;
+  }).join('');
+  const fat = f.fatNote ? `<div class="muted" style="margin-top:6px">${esc(f.fatNote)}</div>` : '';
+  return `<div class="ingbox small"><b>재료 구성 (1인분, 공식값 합산 · 추정)</b><ul>${rows}</ul>${fat}</div>`;
+}
 function srcHtml(f) {
   if (!per100(f)) return '';
   const v = per100(f), u = uOf(f);
@@ -1781,6 +1804,7 @@ function srcHtml(f) {
     ${f.pEst ? '<div class="warn">단백질은 추정값이에요(≈). 칼로리는 공식 값 그대로예요.</div>' : ''}
     ${f.src === '내 요리' ? '<div class="warn">원재료 공식값(농진청·식약처)을 합산했어요. 실제 조리(수분·기름)에 따라 달라질 수 있어요.</div>' : f.est ? '<div class="warn">여러 재료가 섞인 음식이라 집·식당마다 차이가 커요(추정치).</div>' : ''}
     ${f.note ? `<div>💡 ${esc(f.note)}</div>` : ''}
+    ${ingHtml(f)}
     ${(f.por || []).some(p => p[0].endsWith('≈')) ? '<div class="muted">"약"이 붙은 분량은 일반적인 어림값이에요. 정확히 하려면 g으로 입력하세요.</div>' : ''}
   </div>`;
 }
