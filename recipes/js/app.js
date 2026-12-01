@@ -1,5 +1,5 @@
 (function () {
-  window.__JIPBAP_BUILD = "recipes-v5";
+  window.__JIPBAP_BUILD = "recipes-v6";
   const FRIDGE_KEY = "recipes.fridge.v1";
   const CUSTOM_KEY = "recipes.custom.v1";
   const INTRO_KEY = "recipes.intro.v1";
@@ -758,6 +758,7 @@
       <p class="note" style="text-align:center;margin-top:12px">기록은 이 폰에만 저장돼요. 설정에서 옮기거나 지울 수 있어요.</p>`;
     bindRec(fridge);
     bindShopBanner();
+    bindCards(view.querySelector(".rec-hero"));
     const box = $("#q");
     let composing = false;
     const paintRows = () => { $("#results").innerHTML = listRows(filteredRecipes(), loadFridge()); bindCards($("#results")); };
@@ -1103,6 +1104,114 @@
     const b = $("#shopBanner");
     if (b) b.onclick = () => go("#/shop");
   }
+  function sameFood(a, b) {
+    return norm(a) === norm(b) || namesMatch(a, b) || namesMatch(b, a);
+  }
+  function mergeScanned(rows) {
+    const list = loadFridge();
+    let n = 0;
+    rows.forEach(row => {
+      const name = String(row.name || "").trim();
+      if (!name) return;
+      let qty = Number(String(row.qty ?? "").replace(",", "."));
+      let unit = row.unit || "개";
+      if (!isFinite(qty) || qty < 0) qty = 1;
+      if (unit === "kg") { qty *= 1000; unit = "g"; }
+      if (unit === "L" || unit === "l") { qty *= 1000; unit = "ml"; }
+      const found = list.find(i => sameFood(i.name, name));
+      if (found) {
+        found.present = true;
+        found.depleted = false;
+        found.v = 2;
+        if (found.track !== "amount" || typeof found.qty !== "number") {
+          found.track = "amount";
+          found.qty = roundQty(qty);
+          found.unit = unit;
+        } else if (found.unit === unit) {
+          found.qty = roundQty(found.qty + qty);
+        } else {
+          const converted = Kit && Kit.convertQty(name, qty, unit, found.unit);
+          if (converted == null) { found.qty = roundQty(qty); found.unit = unit; }
+          else found.qty = roundQty(found.qty + converted);
+        }
+        found.depleted = found.qty <= 0;
+      } else {
+        list.push({
+          id: uid(), name, cat: guessCat(name), v: 2, track: "amount",
+          qty: roundQty(qty), unit, present: true, depleted: false, legacyQty: "", low: null
+        });
+      }
+      n++;
+    });
+    saveFridge(list);
+    return n;
+  }
+  const SCAN_UNITS = ["g", "ml", "개", "단", "봉", "팩", "모", "캔", "마리", "공기", "대"];
+  function scanReview(result) {
+    setTitle(result.kind === "no-text" ? "직접 고르기" : "영수증 확인");
+    backBtn.hidden = false;
+    const previousBack = backBtn.onclick;
+    backBtn.onclick = () => { backBtn.onclick = previousBack; fridgeView(); };
+    if (result.kind === "no-text") {
+      view.innerHTML = `<p class="stock-sum">글자를 읽지 못했어요</p>
+        <p class="note">사진에서 글자가 안 보여요. 음식 사진이면 재료를 골라 주세요. 숫자는 적지 않아요.</p>
+        <div class="card">${pickerHtml(null)}</div>`;
+      bindPicker({ onChange: () => scanReview(result) });
+      return;
+    }
+    const foods = result.foods || [];
+    const ignored = result.ignored || [];
+    view.innerHTML = `<p class="stock-sum">식재료 ${foods.length}개</p>
+      <p class="note">틀린 이름이나 양은 고치고, 빼려면 체크를 지우세요. 사진은 이 폰 밖으로 나가지 않아요.</p>
+      <div id="scanRows">${foods.map((row, i) => `<div class="scan-row">
+        <input type="checkbox" data-on="${i}" checked aria-label="${esc(row.name)} 넣기">
+        <span><input type="text" data-name="${i}" value="${esc(row.name)}" aria-label="이름"><small>${esc(row.raw || "")}</small></span>
+        <input data-qty="${i}" inputmode="decimal" value="${esc(row.qty)}" aria-label="수량">
+        <select data-unit="${i}" aria-label="단위">${SCAN_UNITS.map(u => `<option${u === row.unit ? " selected" : ""}>${esc(u)}</option>`).join("")}</select>
+      </div>`).join("") || `<p class="empty">식재료로 보이는 줄이 없어요. 아래에서 빼 둔 줄을 골라 주세요.</p>`}
+      <details class="fold">
+        <summary>읽은 글</summary>
+        <p>${esc(result.text || "")}</p>
+      </details>
+      <details class="fold">
+        <summary>제외된 줄 ${ignored.length}</summary>
+        ${ignored.map((row, i) => `<label class="check"><input type="checkbox" data-rev="${i}"> ${esc(row.text)} <small>${esc(row.reason)}</small></label>`).join("") || `<p class="note">제외된 줄이 없어요.</p>`}
+      </details>
+      <button class="btn primary block" type="button" id="scanSave" style="margin-top:12px">냉장고에 넣기</button>`;
+    $("#scanSave").onclick = () => {
+      const chosen = [];
+      foods.forEach((row, i) => {
+        const box = view.querySelector(`[data-on="${i}"]`);
+        if (!box || !box.checked) return;
+        chosen.push({
+          name: view.querySelector(`[data-name="${i}"]`).value,
+          qty: view.querySelector(`[data-qty="${i}"]`).value,
+          unit: view.querySelector(`[data-unit="${i}"]`).value
+        });
+      });
+      view.querySelectorAll("[data-rev]").forEach(box => {
+        if (!box.checked) return;
+        const text = ignored[Number(box.dataset.rev)].text;
+        chosen.push({ name: text.replace(/[0-9,.\s원]+/g, " ").trim() || text, qty: 1, unit: "개" });
+      });
+      if (!chosen.length) { toast("넣을 재료가 없어요"); return; }
+      const n = mergeScanned(chosen);
+      toast(n + "개를 냉장고에 넣었어요");
+      backBtn.onclick = previousBack;
+      fridgeView();
+    };
+  }
+  async function startScan(file) {
+    setTitle("영수증 읽는 중");
+    backBtn.hidden = false;
+    view.innerHTML = `<p class="stock-sum">글자를 읽는 중이에요</p><p class="note">사진 안의 글만 이 폰에서 읽어요. 사진은 밖으로 나가지 않아요. 처음에는 글자 데이터를 받아서 조금 걸려요.</p>`;
+    try {
+      const result = await ReceiptKit.read(file);
+      scanReview(result);
+    } catch (err) {
+      scanReview({ kind: "no-text", foods: [], ignored: [], text: "" });
+    }
+  }
   function fridgeRow(item) {
     const unit = item.unit || "";
     const legacy = item.legacyQty ? `<p class="note">예전 기록 ${esc(item.legacyQty)}</p>` : "";
@@ -1176,6 +1285,9 @@
     view.innerHTML = `
       ${shopBanner()}
       <p class="stock-sum">있는 재료 ${ok.length}개 · 떨어진 재료 ${out.length}개 · 부족 ${low.length}개</p>
+      <label class="btn block scan-btn">사진/영수증으로 추가
+        <input id="scanFile" type="file" accept="image/*" capture="environment">
+      </label>
       ${undo ? `<div class="card"><p style="margin:0 0 8px"><b>실행 취소</b></p><p class="note" style="margin:0 0 8px">${undoText}</p><button class="btn block" type="button" id="undoBtn">실행 취소</button></div>` : ""}
       ${groups || `<div class="empty">냉장고가 비었어요.</div>`}
       <div class="card" style="margin-top:14px"><p style="margin:0 0 8px"><b>빨리 넣기</b></p>
@@ -1228,6 +1340,12 @@
     };
     bindFridgeRows();
     bindShopBanner();
+    const scanFile = $("#scanFile");
+    if (scanFile) scanFile.onchange = () => {
+      const file = scanFile.files && scanFile.files[0];
+      scanFile.value = "";
+      if (file) startScan(file);
+    };
     const undoBtn = $("#undoBtn");
     if (undoBtn) undoBtn.onclick = undoCook;
     $("#clearEmpty").onclick = () => {
