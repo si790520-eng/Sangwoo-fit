@@ -13,15 +13,16 @@ R = fooddb.load_rda(); M = fooddb.load_mfds(); U = fooddb.load_usda()
 PROD = []
 for r in csv.DictReader(open(f'{fooddb.D}/mfds_processed.csv', encoding='utf-8-sig')):
     if r['영양성분함량기준량'] in ('100g', '100ml'):
-        PROD.append((r['식품명'], fooddb._n(r['에너지(kcal)']), fooddb._n(r['단백질(g)']), fooddb._n(r['탄수화물(g)']), fooddb._n(r['지방(g)']), r['식품중량']))
+        PROD.append((r['식품명'], fooddb._n(r['에너지(kcal)']), fooddb._n(r['단백질(g)']), fooddb._n(r['탄수화물(g)']), fooddb._n(r['지방(g)']), r['식품중량'], r.get('1회 섭취참고량') or '', r.get('식품소분류명') or '', r.get('식품대분류명') or '', r.get('제조사명') or ''))
 
 def Rr(name): return ('R', name)
 def Uu(fid): return ('U', str(fid))
 def Dd(name, kind=None): return ('D', name, kind)
-def Pp(pat, excl=None, kmin=None, kmax=None):
+def Pp(pat, excl=None, kmin=None, kmax=None, nmin=3):
     opts = {}
     if kmin is not None: opts['kmin'] = kmin
     if kmax is not None: opts['kmax'] = kmax
+    if nmin != 3: opts['nmin'] = nmin
     return ('P', pat, excl, opts) if opts else ('P', pat, excl)
 
 ORIGIN = {'농진청': '농진청 분석', '수': '국립수산과학원', 'USDA': 'USDA 인용', 'JAPAN': '일본식품성분표 인용', '식약': '식약처', '국': '국립보건원', '축산연': '축산과학원', '대푯값': '대푯값'}
@@ -57,8 +58,11 @@ def resolve(ref):
         rows = [r for r in PROD if pat.search(r[0]) and not (excl and excl.search(r[0])) and r[1] > 0]
         if opts.get('kmin') is not None: rows = [r for r in rows if r[1] >= opts['kmin']]
         if opts.get('kmax') is not None: rows = [r for r in rows if r[1] <= opts['kmax']]
-        assert len(rows) >= 3, ('제품 부족', ref[1], len(rows), opts)
+        nmin = opts.get('nmin', 3)
+        assert len(rows) >= nmin, ('제품 부족', ref[1], len(rows), opts)
         med = lambda i: statistics.median(r[i] for r in rows)
+        if len(rows) == 1:
+            return dict(k=rows[0][1], p=rows[0][2], c=rows[0][3], f=rows[0][4], src='식약처 제품', srcName=rows[0][0], srcNote=f'식약처 통합식품영양성분DB(가공식품) 「{rows[0][0]}」 100g당 값', unit='g')
         return dict(k=med(1), p=med(2), c=med(3), f=med(4), src='식약처 제품', srcName=f'시판 제품 {len(rows)}개 중앙값', srcNote=f'식약처 통합식품영양성분DB(가공식품) 제품 {len(rows)}개의 100g당 중앙값', unit='g')
     raise ValueError(ref)
 
@@ -99,6 +103,25 @@ def F(name, cat, ref, portions=(), state='', note='', est=False, aka=''):
 DISH_CATS = {'국·찌개', '한식 요리', '분식', '외식·패스트푸드'}
 exec(open(os.path.join(os.path.dirname(__file__), 'food_spec.py'), encoding='utf-8').read())
 exec(open(os.path.join(os.path.dirname(__file__), 'food_spec_expand.py'), encoding='utf-8').read())
+exec(open(os.path.join(os.path.dirname(__file__), 'food_spec_snacks.py'), encoding='utf-8').read())
+exec(open(os.path.join(os.path.dirname(__file__), 'food_spec_dishes.py'), encoding='utf-8').read())
+
+# 생채소·생과일·견과·양념과 '생것' 단일 원재료는 기본 목록이 아니라 '재료' 탭으로 모아요.
+# 김치·깍두기 같은 완제품 반찬은 재료가 아니라 반찬으로 남겨 둬요.
+_SIDE = re.compile(r'김치|깍두기|단무지|피클|장아찌|젓갈')
+_RAW_CAT = {'닭·오리', '고기', '생선·해산물', '계란', '밥·곡류', '건어물·해조류', '콩·두부'}
+for _f in C.values():
+    if _f['cat'] == '채소' and _SIDE.search(_f['name']):
+        _f['cat'] = '반찬'
+        continue
+    if _f['cat'] in {'채소', '과일', '견과·씨앗', '기름·양념'}:
+        _f['ing'] = True
+        _f['cat'] = '재료'
+        continue
+    st = _f.get('state') or ''
+    if _f['cat'] in _RAW_CAT and ('생것' in st or '생것' in _f['name'] or '흰자' in _f['name'] or '노른자' in _f['name']):
+        _f['ing'] = True
+        _f['cat'] = '재료'
 
 if ERR:
     for e in ERR:
@@ -111,8 +134,11 @@ if ERR:
             print('   후보:', sorted({f['name'] for f in M if f['name'].startswith(e[1].split('_')[0]) and f['kind'] in DPRI})[:12])
     sys.exit(1)
 out = list(C.values())
-ORDER = ['디저트·빵', '카페·음료', '닭·오리', '계란', '고기', '생선·해산물', '건어물·해조류', '콩·두부', '유제품', '밥·곡류', '빵·떡·면', '채소', '과일', '견과·씨앗', '보충제',
-         '국·찌개', '한식 요리', '반찬', '분식', '외식·패스트푸드', '편의점·가공', '간식', '음료', '주류', '기름·양념']
+ORDER = ['디저트·빵', '과자·스낵', '카페·음료',
+         '국·찌개', '한식 요리', '반찬', '분식', '중식', '일식', '양식',
+         '외식·패스트푸드', '편의점·가공', '간식',
+         '계란', '닭·오리', '고기', '생선·해산물', '콩·두부', '밥·곡류', '빵·떡·면',
+         '건어물·해조류', '유제품', '음료', '주류', '보충제', '재료']
 assert {f['cat'] for f in out} <= set(ORDER), {f['cat'] for f in out} - set(ORDER)
 cats = [c for c in ORDER if any(f['cat'] == c for f in out)]
 js = ('/* 자동 생성 파일 — tools/build_foods.py 로 만들어요. 직접 고치지 마세요.\n'
