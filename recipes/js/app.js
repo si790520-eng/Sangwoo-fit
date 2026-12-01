@@ -1,9 +1,11 @@
 (function () {
+  window.__JIPBAP_BUILD = "recipes-v5";
   const FRIDGE_KEY = "recipes.fridge.v1";
   const CUSTOM_KEY = "recipes.custom.v1";
   const INTRO_KEY = "recipes.intro.v1";
   const MEASURE_KEY = "recipes.measure.v1";
   const UNDO_KEY = "recipes.cookUndo.v1";
+  const SHOP_KEY = "recipes.shopExtra.v1";
   const Kit = globalThis.RecipeKit;
   const CATS = ["한식", "양식", "중식", "일식", "고단백·밀프렙"];
   const FCATS = ["양념", "채소", "고기·단백질", "기타"];
@@ -129,25 +131,48 @@
     return { qty, unit, legacy };
   }
   function migrateItem(item) {
-    if (!item || typeof item !== "object") return item;
-    if (item.v === 2 && (item.track === "amount" || item.track === "toggle")) return item;
+    if (!item || typeof item !== "object") return null;
     const name = String(item.name || "").trim();
-    const parsed = parseLegacy(item.qty, item.unit);
-    const pantry = Kit.isPantry(name);
-    const noNumber = parsed.qty == null && !String(item.unit || "").trim() && !parsed.legacy;
-    const track = pantry && noNumber ? "toggle" : "amount";
-    const unit = parsed.unit || Kit.defaultUnit(name);
+    if (!name) return null;
+    let track = item.track;
+    let qty = item.qty;
+    let unit = item.unit || "";
+    let legacy = item.legacyQty || "";
+    const known = item.v === 2 && (track === "amount" || track === "toggle");
+    if (!known) {
+      const parsed = parseLegacy(item.qty, item.unit);
+      const pantry = !!(Kit && Kit.isPantry(name));
+      const noNumber = parsed.qty == null && !String(item.unit || "").trim() && !parsed.legacy;
+      track = pantry && noNumber ? "toggle" : "amount";
+      qty = track === "toggle" ? null : parsed.qty;
+      unit = parsed.unit || (Kit ? Kit.defaultUnit(name) : "");
+      legacy = parsed.legacy || "";
+    } else if (track === "amount" && typeof qty !== "number") {
+      const parsed = parseLegacy(qty, unit);
+      qty = parsed.qty;
+      unit = parsed.unit || unit;
+      legacy = legacy || parsed.legacy;
+    }
+    if (track !== "toggle") track = "amount";
+    if (track === "toggle") qty = null;
+    else if (typeof qty === "string") {
+      const n = Number(String(qty).replace(",", "."));
+      qty = Number.isFinite(n) ? n : null;
+    }
+    const unitNorm = unit ? ((Kit && Kit.normUnit(unit)) || unit) : (Kit ? Kit.defaultUnit(name) : "");
+    const lowNum = item.low == null || item.low === "" ? null : Number(item.low);
     return {
       id: item.id || uid(),
       name,
-      cat: item.cat || "기타",
+      cat: item.cat || guessCat(name),
       v: 2,
       track,
-      qty: track === "toggle" ? null : parsed.qty,
-      unit,
-      present: true,
-      depleted: track === "amount" && parsed.qty === 0,
-      legacyQty: parsed.legacy || ""
+      qty: track === "toggle" ? null : (typeof qty === "number" && isFinite(qty) ? qty : null),
+      unit: unitNorm || (Kit ? Kit.defaultUnit(name) : ""),
+      present: item.present !== false,
+      depleted: track === "amount" && (item.depleted === true || qty === 0),
+      legacyQty: legacy || "",
+      low: Number.isFinite(lowNum) ? lowNum : null
     };
   }
   function loadFridge() {
@@ -177,6 +202,78 @@
   }
   function saveUndo(snap) { localStorage.setItem(UNDO_KEY, JSON.stringify(snap)); }
   function clearUndo() { localStorage.removeItem(UNDO_KEY); }
+  function loadShopExtra() {
+    try { const d = JSON.parse(localStorage.getItem(SHOP_KEY) || "[]"); return Array.isArray(d) ? d : []; }
+    catch { return []; }
+  }
+  function saveShopExtra(list) { localStorage.setItem(SHOP_KEY, JSON.stringify(list)); }
+  function roundQty(n) { return Math.round(Number(n) * 100) / 100; }
+  function isMeatName(name) { return /닭|삼겹|돼지|소고기|고기|안심|목살|앞다리|다짐|갈비|새우|오징어|고등|참치|갈치/.test(name || ""); }
+  function stepOf(unit, qty) {
+    if (unit === "g") return typeof qty === "number" && qty >= 400 ? 100 : 50;
+    if (unit === "ml") return 50;
+    if (unit === "kg" || unit === "L") return 0.1;
+    return 1;
+  }
+  function defaultStock(name, unitHint) {
+    const unit = unitHint || (Kit ? Kit.defaultUnit(name) : "개");
+    if (/계란|달걀/.test(name)) return { qty: 6, unit: "개" };
+    if (/양파/.test(name)) return { qty: 2, unit: "개" };
+    if (name === "파" || /대파/.test(name)) return { qty: 2, unit: "대" };
+    if (/김치/.test(name)) return { qty: 400, unit: "g" };
+    if (/두부/.test(name)) return { qty: 1, unit: "모" };
+    if (/감자/.test(name)) return { qty: 3, unit: "개" };
+    if (/밥/.test(name)) return { qty: 2, unit: "공기" };
+    if (/라면/.test(name)) return { qty: 4, unit: "봉" };
+    if (isMeatName(name)) return { qty: 400, unit: unit === "개" ? "g" : (unit || "g") };
+    if (Kit && Kit.isPantry(name)) return null;
+    return { qty: 1, unit: unit || "개" };
+  }
+  function thresholdOf(item) {
+    if (item.low != null && item.low !== "" && isFinite(Number(item.low))) return Number(item.low);
+    const name = item.name || "";
+    const unit = item.unit || "";
+    if (/계란|달걀/.test(name)) return 4;
+    if (isMeatName(name)) return unit === "개" ? 1 : 200;
+    if (/양파/.test(name)) return 1;
+    if (/김치/.test(name)) return (unit === "개" || unit === "포기") ? 1 : 200;
+    if (item.track === "toggle" || (Kit && Kit.isPantry(name))) {
+      if (item.track === "toggle") return 0;
+      if (unit === "ml") return /참기름|들기름/.test(name) ? 10 : 50;
+      if (unit === "g") return 20;
+      return 1;
+    }
+    if (unit === "g" || unit === "ml") return 50;
+    return 1;
+  }
+  function stockState(item) {
+    if (!item) return "out";
+    if (item.track === "toggle") return item.present === false ? "out" : "ok";
+    const q = typeof item.qty === "number" ? item.qty : null;
+    if (item.depleted || q === 0) return "out";
+    if (q == null) return "ok";
+    if (q <= thresholdOf(item)) return "low";
+    return "ok";
+  }
+  function buySuggestion(item) {
+    const name = item.name || "";
+    const fallback = defaultStock(name) || { qty: 1, unit: item.unit || "개" };
+    const unit = item.track === "toggle" ? (item.unit || fallback.unit) : (item.unit || fallback.unit);
+    if (item.track === "toggle") return { qty: 1, unit: "있음", target: 1 };
+    const cur = typeof item.qty === "number" ? item.qty : 0;
+    let target;
+    if (/계란|달걀/.test(name)) target = 10;
+    else if (/양파/.test(name)) target = 3;
+    else if (name === "파" || /대파/.test(name)) target = 3;
+    else if (/김치/.test(name)) target = unit === "g" ? 500 : 1;
+    else if (/두부/.test(name)) target = unit === "모" ? 2 : 300;
+    else if (isMeatName(name) && (unit === "g" || unit === "ml")) target = 600;
+    else if (Kit && Kit.isPantry(name) && unit === "ml") target = /참기름|들기름/.test(name) ? 80 : 250;
+    else if (Kit && Kit.isPantry(name) && unit === "g") target = 150;
+    else target = Math.max(thresholdOf(item) * 3, stepOf(unit, cur));
+    const buy = Math.max(stepOf(unit, cur), roundQty(target - cur));
+    return { qty: buy > 0 ? buy : stepOf(unit, cur), unit, target };
+  }
   function allRecipes() { return [...(globalThis.RECIPES || []), ...loadCustom()]; }
   function findRecipe(id) { return allRecipes().find(r => r.id === id); }
   function measureMode() { return localStorage.getItem(MEASURE_KEY) === "spoon" ? "spoon" : "life"; }
@@ -302,21 +399,34 @@
   function addPresent(name, cat) {
     const list = loadFridge();
     const found = list.find(i => namesMatch(i.name, name) || norm(i.name) === norm(name));
+    const pantry = !!(Kit && Kit.isPantry(name));
+    const stock = defaultStock(name);
     if (found) {
       if (!itemAvailable(found)) {
-        found.track = found.track === "amount" && found.qty ? "amount" : "toggle";
-        if (found.track === "toggle") { found.present = true; found.qty = null; }
+        found.present = true;
         found.depleted = false;
-        if (found.qty === 0) found.qty = null;
+        if (found.track === "amount") {
+          const next = stock || { qty: stepOf(found.unit, 0), unit: found.unit };
+          found.qty = next.qty;
+          found.unit = found.unit || next.unit;
+        }
         saveFridge(list);
       }
       return false;
     }
-    list.push({
-      id: uid(), name, cat: cat || guessCat(name), v: 2,
-      track: "toggle", qty: null, unit: Kit.defaultUnit(name),
-      present: true, depleted: false, legacyQty: ""
-    });
+    if (!pantry && stock) {
+      list.push({
+        id: uid(), name, cat: cat || guessCat(name), v: 2,
+        track: "amount", qty: stock.qty, unit: stock.unit,
+        present: true, depleted: false, legacyQty: "", low: null
+      });
+    } else {
+      list.push({
+        id: uid(), name, cat: cat || guessCat(name), v: 2,
+        track: "toggle", qty: null, unit: Kit ? Kit.defaultUnit(name) : "",
+        present: true, depleted: false, legacyQty: "", low: null
+      });
+    }
     saveFridge(list);
     return true;
   }
@@ -324,11 +434,7 @@
     const list = loadFridge();
     const found = list.find(i => namesMatch(i.name, name) || norm(i.name) === norm(name));
     if (!found) return;
-    if (found.track === "amount" && typeof found.qty === "number" && found.qty > 0) {
-      toast("수량이 적혀 있어서 여기서는 빼지 않았어요");
-      return;
-    }
-    saveFridge(list.filter(i => i.id !== found.id));
+    removeFridgeItem(found.id);
   }
   function loadExamplePantry() {
     const list = loadFridge();
@@ -376,8 +482,14 @@
       if (ing.water) return { ...base, kind: "water" };
       if (need == null) return { ...base, kind: "norecipe" };
       if (!item) return { ...base, kind: "missing" };
-      if (item.track === "toggle") return { ...base, kind: item.present === false ? "toggle-missing" : "toggle" };
-      if (item.qty == null || item.qty === "") return { ...base, kind: "noqty" };
+      const seasoning = isSeasoning(ing) || !!(Kit && Kit.isPantry(item.name));
+      if (item.track === "toggle" && seasoning) return { ...base, kind: item.present === false ? "toggle-missing" : "toggle" };
+      if (item.track === "toggle" || item.qty == null || item.qty === "") {
+        const stock = defaultStock(item.name, ing.unit || item.unit);
+        const unit = ing.unit || (stock && stock.unit) || item.unit || "개";
+        const guess = stock ? stock.qty : (need != null ? need : 1);
+        return { ...base, kind: "fill", unit, guess };
+      }
       const take = Kit.convertQty(key, need, ing.unit, item.unit);
       if (take == null || !isFinite(take)) return { ...base, kind: "unit" };
       let next = Math.round((Number(item.qty) - take) * 100) / 100;
@@ -394,7 +506,7 @@
     if (line.kind === "missing") return `${need} 필요 · 냉장고에 없음`;
     if (line.kind === "toggle") return "양념 · 있음 · 있음/없음으로 관리해서 수량은 안 줄여요";
     if (line.kind === "toggle-missing") return "양념 · 없음 · 수량은 안 줄여요";
-    if (line.kind === "noqty") return `${need} 필요 · 냉장고에 이름은 있는데 수량이 비어 있어요. 이번엔 숫자를 빼지 않아요`;
+    if (line.kind === "noqty" || line.kind === "fill") return `${need} 필요 · 가진 양을 적으면 그 숫자에서 빼요`;
     if (line.kind === "unit") return `${need} 필요 · 냉장고 단위(${item.unit || "없음"})와 맞춰 환산할 수 없어요`;
     const have = `${pretty(item.qty)}${item.unit}`;
     const take = `${pretty(line.take)}${item.unit}`;
@@ -636,6 +748,7 @@
     const counts = Object.fromEntries(LIST_TABS.map(([, value]) => [value, value === "전체" ? allRecipes().length : allRecipes().filter(r => r.cat === value).length]));
     const sorts = [["can", "만들 수 있는 순"], ["protein", "단백질 높은 순"], ["fast", "빠른 순"]];
     view.innerHTML = `
+      ${shopBanner()}
       ${recHero(fridge)}
       <input class="search" id="q" placeholder="요리 검색" value="${esc(q)}" enterkeyhint="search" autocomplete="off">
       <div class="tabs" role="tablist">${LIST_TABS.map(([label, value]) => `<button class="tab${value === cat ? " on" : ""}" type="button" data-cat="${esc(value)}" role="tab" aria-selected="${value === cat}">${esc(label)}<small>${counts[value]}</small></button>`).join("")}</div>
@@ -644,6 +757,7 @@
       <button class="btn block" type="button" id="addBtn" style="margin-top:6px">+ 내 레시피 추가</button>
       <p class="note" style="text-align:center;margin-top:12px">기록은 이 폰에만 저장돼요. 설정에서 옮기거나 지울 수 있어요.</p>`;
     bindRec(fridge);
+    bindShopBanner();
     const box = $("#q");
     let composing = false;
     const paintRows = () => { $("#results").innerHTML = listRows(filteredRecipes(), loadFridge()); bindCards($("#results")); };
@@ -735,6 +849,7 @@
       </div>
       <h3 class="section">재료</h3>
       ${table(mains.map((i, n) => row(i, n)).join(""))}
+      <button class="btn block" type="button" id="toShop" style="margin-top:8px">없는 재료 장보기에 담기</button>
       ${seas.length ? `<h3 class="section">양념</h3>${table(seas.map((i, n) => row(i, n)).join(""))}` : ""}
       <h3 class="section">순서</h3>
       <ol class="steps">${steps}</ol>
@@ -758,6 +873,21 @@
       b.textContent = open ? "썰기 그림 닫기" : "썰기 그림";
     });
     $("#cookBtn").onclick = () => openCook(r);
+    $("#toShop").onclick = () => {
+      const missing = (r.ingredients || []).filter(i => !i.water && !i.optional && !hasIng(fridge, i));
+      if (!missing.length) { toast("없는 재료가 없어요"); return; }
+      const extra = loadShopExtra();
+      let n = 0;
+      missing.forEach(ing => {
+        if (extra.some(e => norm(e.name) === norm(ing.name)) || shopRows().some(row => norm(row.name) === norm(ing.name))) return;
+        const unit = ing.unit || "개";
+        const qty = ing.qty != null && isFinite(Number(ing.qty)) ? Number(ing.qty) : 1;
+        extra.push({ id: uid(), name: ing.name, qty, unit, cat: guessCat(ing.name) });
+        n++;
+      });
+      saveShopExtra(extra);
+      toast(n ? n + "개를 장보기에 담았어요" : "이미 장보기에 있어요", { label: "장보기", fn: () => go("#/shop") });
+    };
     view.classList.add("has-cook");
     if (r.custom) {
       $("#edit").onclick = () => go("#/edit/" + r.id);
@@ -778,6 +908,7 @@
     const serves = recipeServes(recipe);
     let selected = serves;
     const skip = new Set();
+    const haveMap = {};
     let ready = false;
     const sheet = document.createElement("div");
     sheet.className = "sheet";
@@ -789,7 +920,8 @@
       if (!ready) {
         lines.forEach(line => {
           if (line.kind === "water" || line.kind === "toggle" || line.kind === "toggle-missing") skip.add(line.index);
-          if (line.optional && (line.kind === "missing" || line.kind === "noqty" || line.kind === "norecipe")) skip.add(line.index);
+          if (line.optional && (line.kind === "missing" || line.kind === "noqty" || line.kind === "norecipe" || line.kind === "fill")) skip.add(line.index);
+          if (line.kind === "fill" && haveMap[line.index] == null) haveMap[line.index] = line.guess;
         });
         ready = true;
       }
@@ -804,8 +936,10 @@
         <div class="deduct-list" style="margin-top:8px">
           ${lines.map(line => {
             const on = !skip.has(line.index);
-            const can = line.kind === "ok" || line.kind === "short";
-            return `<label class="deduct"><input type="checkbox" data-i="${line.index}" ${on ? "checked" : ""}><div><div class="nm">${esc(line.name)}${line.optional ? " · 선택" : ""}</div><p class="note">${esc(lineText(line))}</p>${on && !can ? `<p class="note">체크해도 숫자가 줄지 않아요.</p>` : ""}</div></label>`;
+            const can = line.kind === "ok" || line.kind === "short" || line.kind === "fill";
+            const shown = haveMap[line.index] != null ? haveMap[line.index] : line.guess;
+            const fill = line.kind === "fill" ? `<p class="note">가진 양 <input data-have="${line.index}" inputmode="decimal" value="${esc(shown)}"> ${esc(line.unit)}</p>` : "";
+            return `<label class="deduct"><input type="checkbox" data-i="${line.index}" ${on ? "checked" : ""}><div><div class="nm">${esc(line.name)}${line.optional ? " · 선택" : ""}</div><p class="note">${esc(lineText(line))}</p>${fill}${on && !can ? `<p class="note">체크해도 숫자가 줄지 않아요.</p>` : ""}</div></label>`;
           }).join("")}
         </div>
         <div class="sheet-actions">
@@ -816,6 +950,7 @@
       sheet.onclick = e => { if (e.target === sheet) close(); };
       $("#svMinus", sheet).onclick = () => { selected = Math.max(1, selected - 1); paint(); };
       $("#svPlus", sheet).onclick = () => { selected = Math.min(serves * 2, selected + 1); paint(); };
+      sheet.querySelectorAll("[data-have]").forEach(input => input.addEventListener("input", () => { haveMap[input.dataset.have] = input.value; }));
       sheet.querySelectorAll("[data-i]").forEach(box => box.onchange = () => {
         const i = Number(box.dataset.i);
         if (box.checked) skip.delete(i); else skip.add(i);
@@ -829,12 +964,27 @@
         let n = 0;
         linesNow.forEach(line => {
           if (skip.has(line.index)) return;
-          if (line.kind !== "ok" && line.kind !== "short") return;
-          const item = fresh.find(x => x.id === line.item.id);
+          const item = fresh.find(x => line.item && x.id === line.item.id);
           if (!item) return;
+          if (line.kind === "fill") {
+            const have = Number(String(haveMap[line.index] ?? "").replace(",", "."));
+            if (!isFinite(have)) return;
+            item.track = "amount";
+            item.unit = line.unit;
+            item.present = true;
+            const take = Kit.convertQty(line.key, line.need, line.ing.unit, item.unit);
+            if (take == null || !isFinite(take)) return;
+            const next = Math.max(0, roundQty(have - take));
+            item.qty = next;
+            item.depleted = next <= 0;
+            n++;
+            return;
+          }
+          if (line.kind !== "ok" && line.kind !== "short") return;
           item.qty = line.next;
           item.depleted = line.next <= 0;
           if (item.depleted) item.qty = 0;
+          item.track = "amount";
           n++;
         });
         if (!n) { toast("숫자를 뺀 재료가 없어요. 수량이나 단위를 확인해 주세요"); return; }
@@ -847,13 +997,64 @@
     };
     paint();
   }
-  function undoCook() {
+  function undoLast() {
     const snap = loadUndo();
-    if (!snap || !Array.isArray(snap.fridge)) { toast("되돌릴 요리가 없어요"); return; }
+    if (!snap || !Array.isArray(snap.fridge)) { toast("되돌릴 내용이 없어요"); return; }
     saveFridge(snap.fridge);
     clearUndo();
-    toast("냉장고를 요리 전으로 돌려놨어요");
+    toast(snap.kind === "delete" ? "뺀 재료를 다시 넣었어요" : "냉장고를 요리 전으로 돌려놨어요");
     route();
+  }
+  function undoCook() { undoLast(); }
+  function removeFridgeItem(id) {
+    const list = loadFridge();
+    const item = list.find(i => i.id === id);
+    if (!item) return;
+    saveUndo({ at: Date.now(), kind: "delete", title: item.name, servings: "", fridge: JSON.parse(JSON.stringify(list)) });
+    saveFridge(list.filter(i => i.id !== id));
+    toast(item.name + " 항목을 뺐어요", { label: "실행 취소", fn: undoLast });
+  }
+  function patchItem(id, fn) {
+    const list = loadFridge();
+    const item = list.find(i => i.id === id);
+    if (!item) return null;
+    fn(item);
+    saveFridge(list);
+    return item;
+  }
+  function setItemQty(id, raw) {
+    const n = roundQty(Math.max(0, Number(String(raw).replace(",", "."))));
+    if (!isFinite(n)) return;
+    patchItem(id, item => {
+      item.track = "amount";
+      item.v = 2;
+      if (!item.unit) item.unit = Kit ? Kit.defaultUnit(item.name) : "개";
+      item.qty = n;
+      item.present = true;
+      item.depleted = n <= 0;
+    });
+  }
+  function bumpItem(id, dir) {
+    const list = loadFridge();
+    const item = list.find(i => i.id === id);
+    if (!item) return;
+    if (item.track === "toggle") {
+      if (dir < 0) {
+        item.present = false;
+        saveFridge(list);
+        return;
+      }
+      const stock = defaultStock(item.name, item.unit) || { qty: stepOf(item.unit, 0), unit: item.unit || "개" };
+      item.track = "amount";
+      item.unit = stock.unit;
+      item.qty = 0;
+      saveFridge(list);
+    }
+    const fresh = loadFridge().find(i => i.id === id);
+    const cur = typeof fresh.qty === "number" ? fresh.qty : 0;
+    const step = stepOf(fresh.unit, cur);
+    const next = dir < 0 ? Math.max(0, roundQty(cur - step)) : roundQty(cur + step);
+    setItemQty(id, next);
   }
 
   function nowView() {
@@ -879,23 +1080,106 @@
     if (item.qty == null || item.qty === "") return item.legacyQty ? `이전 기록 ${item.legacyQty}` : "수량 미입력";
     return `${pretty(item.qty)}${item.unit || ""}`;
   }
+  function shopRows() {
+    const rows = [];
+    loadFridge().forEach(item => {
+      const state = stockState(item);
+      if (state !== "low" && state !== "out") return;
+      const sug = buySuggestion(item);
+      rows.push({ key: "f:" + item.id, itemId: item.id, name: item.name, unit: sug.unit, qty: sug.qty, state, cat: item.cat });
+    });
+    loadShopExtra().forEach(ex => {
+      if (rows.some(r => norm(r.name) === norm(ex.name))) return;
+      rows.push({ key: "e:" + ex.id, extraId: ex.id, name: ex.name, unit: ex.unit || "개", qty: ex.qty || 1, state: "miss", cat: ex.cat || guessCat(ex.name) });
+    });
+    return rows;
+  }
+  function shopBanner() {
+    const n = shopRows().length;
+    if (!n) return "";
+    return `<button type="button" class="shop-banner" id="shopBanner">장볼 때가 됐어요 · ${n}개</button>`;
+  }
+  function bindShopBanner() {
+    const b = $("#shopBanner");
+    if (b) b.onclick = () => go("#/shop");
+  }
+  function fridgeRow(item) {
+    const unit = item.unit || "";
+    const legacy = item.legacyQty ? `<p class="note">예전 기록 ${esc(item.legacyQty)}</p>` : "";
+    if (item.track === "toggle") {
+      const on = item.present !== false;
+      return `<article class="fr-row" data-id="${esc(item.id)}">
+        <div class="fr-top"><b>${esc(item.name)}</b><button type="button" class="x" data-del="${esc(item.id)}">삭제</button></div>
+        <div class="qty-step">
+          <button type="button" class="qchip${on ? " on" : ""}" data-present="1" data-id="${esc(item.id)}">있음</button>
+          <button type="button" class="qchip${!on ? " on" : ""}" data-present="0" data-id="${esc(item.id)}">없음</button>
+          <button type="button" class="linkish" data-amt="${esc(item.id)}">수량으로</button>
+        </div>
+        ${legacy}
+      </article>`;
+    }
+    const shown = item.qty == null ? "" : pretty(item.qty);
+    const low = item.low == null ? thresholdOf(item) : item.low;
+    return `<article class="fr-row" data-id="${esc(item.id)}">
+      <div class="fr-top"><b>${esc(item.name)}</b><span class="qty">${esc(qtyLabel(item))}</span><button type="button" class="x" data-del="${esc(item.id)}">삭제</button></div>
+      <div class="qty-step">
+        <button type="button" data-dir="-1" data-id="${esc(item.id)}" aria-label="${esc(item.name)} 빼기">−</button>
+        <input data-qty="${esc(item.id)}" inputmode="decimal" value="${esc(shown)}" aria-label="${esc(item.name)} 수량">
+        <span class="unitlab">${esc(unit)}</span>
+        <button type="button" data-dir="1" data-id="${esc(item.id)}" aria-label="${esc(item.name)} 더하기">+</button>
+      </div>
+      <label class="lowlab">부족 기준 <input data-low="${esc(item.id)}" inputmode="decimal" value="${esc(low)}">${esc(unit)}</label>
+      ${legacy}
+    </article>`;
+  }
+  function bindFridgeRows() {
+    view.querySelectorAll("[data-dir]").forEach(b => b.onclick = () => { bumpItem(b.dataset.id, Number(b.dataset.dir)); fridgeView(); });
+    view.querySelectorAll("[data-qty]").forEach(input => input.addEventListener("change", () => { setItemQty(input.dataset.qty, input.value); fridgeView(); }));
+    view.querySelectorAll("[data-low]").forEach(input => input.addEventListener("change", () => {
+      const n = Number(String(input.value).replace(",", "."));
+      if (!isFinite(n) || n < 0) return;
+      patchItem(input.dataset.low, item => { item.low = n; });
+      fridgeView();
+    }));
+    view.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { removeFridgeItem(b.dataset.del); fridgeView(); });
+    view.querySelectorAll("[data-present]").forEach(b => b.onclick = () => {
+      patchItem(b.dataset.id, item => { item.track = "toggle"; item.present = b.dataset.present === "1"; item.qty = null; item.depleted = false; });
+      fridgeView();
+    });
+    view.querySelectorAll("[data-amt]").forEach(b => b.onclick = () => {
+      const stock = defaultStock(loadFridge().find(i => i.id === b.dataset.amt)?.name || "", "");
+      patchItem(b.dataset.amt, item => {
+        item.track = "amount";
+        item.present = true;
+        item.depleted = false;
+        item.qty = stock ? stock.qty : 1;
+        item.unit = stock ? stock.unit : (item.unit || "개");
+      });
+      fridgeView();
+    });
+  }
   function fridgeView() {
     setTitle("내 냉장고");
     backBtn.hidden = true;
     tabOn("fridge");
     const list = loadFridge();
     const undo = loadUndo();
-    const groups = FCATS.map(c => {
-      const items = list.filter(i => i.cat === c);
-      if (!items.length) return "";
-      const ordered = items.slice().sort((a, b) => Number(!!a.depleted || a.qty === 0 || a.present === false) - Number(!!b.depleted || b.qty === 0 || b.present === false));
-      return `<h3 class="group-h">${esc(c)}</h3>` + ordered.map(i => `<button class="card fr-item${i.depleted || i.qty === 0 ? " depleted" : ""}" type="button" data-fid="${esc(i.id)}"><span><b>${esc(i.name)}</b>${i.track === "toggle" ? `<span class="chip">양념</span>` : ""}</span><span class="qty">${esc(qtyLabel(i))}</span></button>`).join("");
-    }).join("");
+    const ok = list.filter(i => stockState(i) === "ok");
+    const low = list.filter(i => stockState(i) === "low");
+    const out = list.filter(i => stockState(i) === "out");
+    const block = (title, items) => items.length ? `<h3 class="group-h">${title} ${items.length}개</h3>${items.map(fridgeRow).join("")}` : "";
+    const groups = block("있음", ok) + block("부족", low) + block("다 떨어짐", out);
     const units = Kit.UNITS.map(u => `<option>${esc(u)}</option>`).join("");
+    const undoText = undo && undo.kind === "delete"
+      ? `${esc(undo.title)} 항목을 빼기 전으로 돌려요.`
+      : undo ? `${esc(undo.title)} ${esc(undo.servings || "")} 전으로 돌려요. 그 뒤에 고친 수량도 같이 돌아가요.` : "";
     view.innerHTML = `
-      ${undo ? `<div class="card"><p style="margin:0 0 8px"><b>마지막 요리 완료</b></p><p class="note" style="margin:0 0 8px">${esc(undo.title)} ${esc(undo.servings)}인분을 빼기 전으로 돌려요. 그 뒤에 고친 수량도 같이 돌아가요.</p><button class="btn block" type="button" id="undoBtn">실행 취소</button></div>` : ""}
-      <div class="card"><p style="margin:0 0 8px"><b>빨리 넣기</b></p>
-        <p class="note" style="margin:0 0 8px">누르면 있음으로 저장해요. 수량은 아래 칸에서 적어도 됩니다.</p>
+      ${shopBanner()}
+      <p class="stock-sum">있는 재료 ${ok.length}개 · 떨어진 재료 ${out.length}개 · 부족 ${low.length}개</p>
+      ${undo ? `<div class="card"><p style="margin:0 0 8px"><b>실행 취소</b></p><p class="note" style="margin:0 0 8px">${undoText}</p><button class="btn block" type="button" id="undoBtn">실행 취소</button></div>` : ""}
+      ${groups || `<div class="empty">냉장고가 비었어요.</div>`}
+      <div class="card" style="margin-top:14px"><p style="margin:0 0 8px"><b>빨리 넣기</b></p>
+        <p class="note" style="margin:0 0 8px">누르면 기본 수량으로 들어가요. 양념은 있음으로 들어가요. 다시 누르면 목록에서 빼요.</p>
         ${pickerHtml(null)}
       </div>
       <div class="card"><p style="margin:0 0 8px"><b>수량까지 적기</b></p>
@@ -910,8 +1194,7 @@
           <button class="btn primary block" type="submit">냉장고에 넣기</button>
         </form>
       </div>
-      <div class="tip" style="margin-bottom:12px">간장·설탕 같은 양념은 있음/없음만 두거나, g·ml로 적으면 요리 완료 때 빠져요. 수량을 비워 두면 있는 것으로만 보고 숫자는 빼지 않아요. 0이 되면 다 떨어짐으로 남아요.</div>
-      ${groups || `<div class="empty">냉장고가 비었어요.</div>`}
+      <div class="tip" style="margin-bottom:12px">− 는 단위마다 한 칸씩 줄어요. 개 1, g는 400 미만 50·그 이상은 100, ml 50. 0이 되면 다 떨어짐으로 남고, 삭제는 실행 취소가 됩니다.</div>
       <button class="btn block" type="button" id="clearEmpty" style="margin-top:8px">다 떨어진 항목 치우기</button>
       <button class="btn block" type="button" id="reseed" style="margin-top:8px">예시 재료 불러오기</button>
       <button class="btn block" type="button" id="settingsBtn" style="margin-top:8px">설정 · 데이터 옮기기</button>
@@ -936,13 +1219,15 @@
         unit: fd.get("unit") || Kit.defaultUnit(name),
         present: true,
         depleted: !toggle && qty === 0,
-        legacyQty: ""
+        legacyQty: "",
+        low: null
       });
       saveFridge(cur);
       toast("넣었어요");
       fridgeView();
     };
-    view.querySelectorAll("[data-fid]").forEach(b => b.onclick = () => openFridgeSheet(b.dataset.fid));
+    bindFridgeRows();
+    bindShopBanner();
     const undoBtn = $("#undoBtn");
     if (undoBtn) undoBtn.onclick = undoCook;
     $("#clearEmpty").onclick = () => {
@@ -960,70 +1245,91 @@
     $("#settingsBtn").onclick = () => go("#/settings");
   }
 
-  function openFridgeSheet(id) {
-    const list = loadFridge();
-    const item = list.find(i => i.id === id);
-    if (!item) return;
-    const units = Kit.UNITS.map(u => `<option${u === item.unit ? " selected" : ""}>${esc(u)}</option>`).join("");
-    const sheet = document.createElement("div");
-    sheet.className = "sheet";
-    sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">
-      <h2 class="page-h">재료 수정</h2>
-      <form id="ef">
-        <div class="field"><label>이름</label><input name="name" required value="${esc(item.name)}" maxlength="40"></div>
-        <label class="check"><input type="checkbox" name="toggle" ${item.track === "toggle" ? "checked" : ""}> 있음/없음만 기록</label>
-        <label class="check" id="presentRow"><input type="checkbox" name="present" ${item.present !== false ? "checked" : ""}> 있음</label>
-        <div class="row" id="qtyRow">
-          <div class="field"><label>수량</label><input name="qty" inputmode="decimal" value="${item.qty == null ? "" : esc(item.qty)}"></div>
-          <div class="field"><label>단위</label><select name="unit">${units}</select></div>
-        </div>
-        ${item.legacyQty ? `<p class="note">예전 기록: ${esc(item.legacyQty)}</p>` : ""}
-        <div class="field"><label>분류</label><select name="cat">${FCATS.map(c => `<option${c === item.cat ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
-        <button class="btn primary block" type="submit">저장</button>
-      </form>
-      <button class="danger block" type="button" id="rm" style="margin-top:8px">냉장고에서 빼기</button>
-      <button class="btn block" type="button" id="close" style="margin-top:8px">닫기</button>
-    </div>`;
-    document.body.appendChild(sheet);
-    const close = () => sheet.remove();
-    const sync = () => {
-      const toggle = sheet.querySelector('[name="toggle"]').checked;
-      $("#qtyRow", sheet).style.display = toggle ? "none" : "flex";
-      $("#presentRow", sheet).style.display = toggle ? "flex" : "none";
+  function shopView() {
+    setTitle("장보기");
+    backBtn.hidden = false;
+    tabOn("fridge");
+    const rows = shopRows();
+    const stateLabel = { low: "부족", out: "다 떨어짐", miss: "레시피에 없음" };
+    view.innerHTML = `
+      <p class="stock-sum">살 것 ${rows.length}개</p>
+      ${rows.length ? rows.map(r => `<div class="shop-row">
+        <input type="checkbox" data-shop="${esc(r.key)}" checked aria-label="${esc(r.name)} 사기">
+        <span><b>${esc(r.name)}</b><small>${esc(stateLabel[r.state] || "")}</small></span>
+        <input data-buy="${esc(r.key)}" inputmode="decimal" value="${esc(r.qty)}" aria-label="${esc(r.name)} 살 양">
+        <em>${esc(r.unit)}</em>
+      </div>`).join("") : `<p class="empty">부족한 재료가 없어요.</p>`}
+      <button class="btn primary block" type="button" id="buyIn" style="margin-top:12px">산 것 냉장고에 넣기</button>
+      <button class="btn block" type="button" id="copyShop" style="margin-top:8px">목록 복사</button>`;
+    const picked = () => rows.filter(r => {
+      const box = view.querySelector(`[data-shop="${CSS.escape(r.key)}"]`);
+      if (!box || !box.checked) return false;
+      const qty = view.querySelector(`[data-buy="${CSS.escape(r.key)}"]`);
+      r.qty = qty ? Number(String(qty.value).replace(",", ".")) : r.qty;
+      return true;
+    });
+    $("#buyIn").onclick = () => {
+      const chosen = picked();
+      if (!chosen.length) { toast("체크된 항목이 없어요"); return; }
+      const before = JSON.parse(JSON.stringify(loadFridge()));
+      const fridge = loadFridge();
+      const extra = loadShopExtra();
+      chosen.forEach(row => {
+        if (row.itemId) {
+          const item = fridge.find(i => i.id === row.itemId);
+          if (!item) return;
+          if (row.unit === "있음") {
+            item.track = "toggle";
+            item.present = true;
+            item.depleted = false;
+            item.qty = null;
+            return;
+          }
+          const add = Number(row.qty);
+          if (!isFinite(add) || add <= 0) return;
+          if (item.track === "toggle") {
+            item.track = "amount";
+            item.unit = row.unit;
+            item.qty = 0;
+          }
+          if (item.unit && row.unit && item.unit !== row.unit) {
+            const converted = Kit && Kit.convertQty(item.name, add, row.unit, item.unit);
+            if (converted == null) { item.unit = row.unit; item.qty = roundQty(add); }
+            else item.qty = roundQty((Number(item.qty) || 0) + converted);
+          } else {
+            item.qty = roundQty((Number(item.qty) || 0) + add);
+          }
+          item.present = true;
+          item.depleted = item.qty <= 0;
+        } else {
+          fridge.push({
+            id: uid(), name: row.name, cat: row.cat || guessCat(row.name), v: 2,
+            track: "amount", qty: Number(row.qty) || 1, unit: row.unit || "개",
+            present: true, depleted: false, legacyQty: "", low: null
+          });
+        }
+      });
+      const names = new Set(chosen.map(r => norm(r.name)));
+      saveUndo({ at: Date.now(), kind: "shop", title: "장보기", servings: "", fridge: before });
+      saveFridge(fridge);
+      saveShopExtra(extra.filter(e => !names.has(norm(e.name))));
+      toast("냉장고에 넣었어요", { label: "실행 취소", fn: undoLast });
+      shopView();
     };
-    sync();
-    sheet.querySelector('[name="toggle"]').onchange = sync;
-    sheet.addEventListener("click", e => { if (e.target === sheet) close(); });
-    $("#close", sheet).onclick = close;
-    $("#ef", sheet).onsubmit = e => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const toggle = fd.get("toggle") === "on";
-      const qtyRaw = String(fd.get("qty") || "").trim();
-      const qty = qtyRaw === "" ? null : Number(qtyRaw.replace(",", "."));
-      item.name = String(fd.get("name") || "").trim() || item.name;
-      item.cat = fd.get("cat") || item.cat;
-      item.v = 2;
-      item.track = toggle ? "toggle" : "amount";
-      item.unit = fd.get("unit") || item.unit;
-      if (toggle) {
-        item.present = fd.get("present") === "on";
-        item.depleted = false;
-      } else {
-        item.qty = Number.isFinite(qty) ? qty : null;
-        item.present = true;
-        item.depleted = item.qty === 0;
+    $("#copyShop").onclick = async () => {
+      const text = ["장보기", ...picked().map(r => `- ${r.name} ${pretty(r.qty)}${r.unit}`)].join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("목록을 복사했어요");
+      } catch {
+        const area = document.createElement("textarea");
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand("copy"); toast("목록을 복사했어요"); }
+        catch { toast("복사를 못 했어요"); }
+        area.remove();
       }
-      saveFridge(list);
-      close();
-      toast("고쳤어요");
-      fridgeView();
-    };
-    $("#rm", sheet).onclick = () => {
-      saveFridge(loadFridge().filter(i => i.id !== id));
-      close();
-      toast("뺐어요");
-      fridgeView();
     };
   }
 
@@ -1384,6 +1690,7 @@
     const head = parts[0] || "";
     if (head === "now") return nowView();
     if (head === "fridge") return fridgeView();
+    if (head === "shop") return shopView();
     if (head === "guide") return guideView();
     if (head === "settings") return settingsView();
     if (head === "cuts") return parts[1] ? cutDetail(decodeURIComponent(parts[1])) : cutsView();
@@ -1404,7 +1711,23 @@
   window.addEventListener("hashchange", route);
   route();
 
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !location.search.includes("nosw=1")) {
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController) { hadController = true; return; }
+      if (sessionStorage.getItem("recipes.sw-reload") === "1") return;
+      sessionStorage.setItem("recipes.sw-reload", "1");
+      location.reload();
+    });
+    navigator.serviceWorker.addEventListener("message", e => {
+      if (e.data && e.data.type === "RELOAD") location.reload();
+    });
+    window.addEventListener("load", () => {
+      if (navigator.serviceWorker.controller) sessionStorage.removeItem("recipes.sw-reload");
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then(reg => {
+        reg.update().catch(() => {});
+        if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
+      }).catch(() => {});
+    });
   }
 })();
