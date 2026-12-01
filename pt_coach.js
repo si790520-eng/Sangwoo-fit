@@ -116,13 +116,23 @@
   function todayTotalSets(date) {
     return (dbOf().workouts[date] || []).reduce((a, it) => a + setsOf(it), 0);
   }
+  function sessionBounds() {
+    if (w.TRAIN && w.TRAIN.isActive()) return w.TRAIN.sessionRange();
+    return [4, 10];
+  }
+  function weekBounds(g) {
+    if (w.TRAIN && w.TRAIN.isActive()) return w.TRAIN.weekRange(g && g.size);
+    if (g && g.week) return g.week;
+    return (g && g.size === 'small') ? [8, 14] : [10, 18];
+  }
   function sessionStatus(sets) {
-    if (sets <= 3) return { k: 'low', label: '부족', hint: '3세트 이하는 자극이 약한 편이에요.' };
-    if (sets <= 10) return { k: 'ok', label: '최적', hint: '세션당 4~10세트가 근성장에 좋아요.' };
-    return { k: 'high', label: '주의', hint: '11세트부터는 정크 볼륨·회복 부담이 커져요.' };
+    const [lo, hi] = sessionBounds();
+    if (sets < lo) return { k: 'low', label: '부족', hint: `${lo - 1}세트 이하는 자극이 약한 편이에요.` };
+    if (sets <= hi) return { k: 'ok', label: '최적', hint: `세션당 ${lo}~${hi}세트가 근성장에 좋아요.` };
+    return { k: 'high', label: '주의', hint: `${hi + 1}세트부터는 정크 볼륨·회복 부담이 커져요.` };
   }
   function weekStatus(g, sets) {
-    const [lo, hi] = g.week;
+    const [lo, hi] = weekBounds(g);
     if (sets < lo) return { k: 'low', label: '부족', hint: `주 ${lo}~${hi}세트를 목표로 해요.` };
     if (sets <= hi) return { k: 'ok', label: '적정', hint: `주 ${lo}~${hi}세트 안에 있어요.` };
     return { k: 'high', label: '과부하 주의', hint: `주 ${hi}세트를 넘기면 회복을 더 챙기세요.` };
@@ -360,12 +370,16 @@
         ? '<em class="he-badge">새로운 고효율 추천</em>'
         : (r.badge ? `<em class="he-badge dim">${esc(r.badge)}</em>` : '');
       const ev = r.ref && REF_LBL[r.ref] ? ` <a class="he-ref" href="#/evidence">${esc(REF_LBL[r.ref])}</a>` : '';
+      const alts = (w.TRAIN && w.TRAIN.altsFor) ? w.TRAIN.altsFor(r.id).slice(0, 2) : [];
+      const altHtml = alts.length ? `<p class="muted small he-alt">없으면: ${alts.map(a => `${esc(a.name)} (${esc(a.reason)})`).join(' · ')}</p>` : '';
       return `<div class="he-card" data-ex="${esc(r.id)}">
         <div class="he-top"><div><b>${esc(r.name)}</b>${badge}<div class="muted small">${esc(r.group)} · ${rec}</div></div></div>
         <p class="small he-why">${esc(r.why)}${ev}</p>
+        ${altHtml}
         <div class="he-acts">
           <button type="button" class="btn sm primary he-add" data-ex="${esc(r.id)}">오늘 기록에 담기</button>
           <button type="button" class="btn sm ghost he-guide" data-ex="${esc(r.id)}">운동법 보기</button>
+          ${alts[0] ? `<button type="button" class="btn sm ghost he-add" data-ex="${esc(alts[0].id)}">대체: ${esc(alts[0].name)}</button>` : ''}
         </div>
       </div>`;
     }).join('') || '<p class="muted small">오늘은 고를 만한 새 종목이 많지 않아요. 회복을 우선해도 좋아요.</p>';
@@ -473,8 +487,8 @@
       return `<div class="pt-row" data-g="${g.id}">
         <span class="pt-n">${g.name}</span>
         <div class="pt-gauges">
-          <div><span class="muted small">오늘 ${fmt(t.d)}세트</span>${gaugeHtml(t.d, 4, 10, 16)}<em class="pt-st ${ss.k}">${ss.label}</em></div>
-          <div><span class="muted small">주간 ${fmt(w.t)}/${g.week[0]}–${g.week[1]}</span>${gaugeHtml(w.t, g.week[0], g.week[1], 26)}<em class="pt-st ${ws.k}">${ws.label}</em></div>
+          <div><span class="muted small">오늘 ${fmt(t.d)}세트</span>${gaugeHtml(t.d, sessionBounds()[0], sessionBounds()[1], 16)}<em class="pt-st ${ss.k}">${ss.label}</em></div>
+          <div><span class="muted small">주간 ${fmt(w.t)}/${weekBounds(g)[0]}–${weekBounds(g)[1]}</span>${gaugeHtml(w.t, weekBounds(g)[0], weekBounds(g)[1], 26)}<em class="pt-st ${ws.k}">${ws.label}</em></div>
         </div>
       </div>`;
     }).join('');
@@ -482,16 +496,21 @@
       ? `<div class="pt-recs">${a.recs.map(r => {
           const badge = r.fresh ? '<em class="he-badge">새로운 고효율 추천</em>' : (r.badge ? `<em class="he-badge dim">${esc(r.badge)}</em>` : '');
           const why = r.why ? `<span class="small he-why">${esc(r.why)}</span>` : '';
-          return `<button type="button" class="pt-rec" data-ex="${r.id}"><span class="he-top"><b>${esc(r.name)}</b>${badge}</span><span class="muted small">${esc(r.group || '')} · ${esc(r.sets)} · ${esc(r.reps)} · 휴식 ${esc(r.rest)}</span>${why}</button>`;
+          const alts = (w.TRAIN && w.TRAIN.altsFor) ? w.TRAIN.altsFor(r.id).slice(0, 2) : [];
+          const alt = alts.length ? `<span class="muted small">없으면: ${alts.map(a => `${esc(a.name)}`).join(', ')} — ${esc(alts[0].reason)}</span>` : '';
+          return `<button type="button" class="pt-rec" data-ex="${r.id}"><span class="he-top"><b>${esc(r.name)}</b>${badge}</span><span class="muted small">${esc(r.group || '')} · ${esc(r.sets)} · ${esc(r.reps)} · 휴식 ${esc(r.rest)}</span>${why}${alt}</button>`;
         }).join('')}</div>`
       : '';
     const warn = a.flags.overload ? ' pt-over' : (a.flags.finish ? ' pt-ok' : '');
+    const ss = sessionBounds(), wl = weekBounds({ size: 'large' }), ws = weekBounds({ size: 'small' });
+    const prof = (w.TRAIN && w.TRAIN.isActive() && w.TRAIN.profileBadge) ? w.TRAIN.profileBadge((w.TRAIN.get().level==='beginner'?'입문자라 주간 볼륨을 낮게 잡았어요.':w.TRAIN.get().goal==='cut'?'감량 중이라 볼륨은 유지 수준으로 두었어요.':'내 경력·목표·회복에 맞춰 주간 범위를 조절했어요.')) : '';
     return `<div class="card pt-card${warn}" id="ptCoach">
       <button type="button" class="pt-toggle" id="ptToggle" aria-expanded="true"><span>🧑‍🏫 ${esc(a.title)}</span><span class="muted small" id="ptChev">접기</span></button>
       <div id="ptBody">
         <p class="small" style="margin:8px 0 10px">${a.body.map(esc).join(' ')}</p>
+        ${prof}
         ${recHtml}
-        <div class="pt-legend muted small">세션 적정 4~10세트 · 주간 대근육 10~18 · 소근육 8~14 (초록 띠). 보조 세트는 0.5로 세요.</div>
+        <div class="pt-legend muted small">세션 적정 ${ss[0]}~${ss[1]}세트 · 주간 대근육 ${wl[0]}~${wl[1]} · 소근육 ${ws[0]}~${ws[1]} (초록 띠). 보조 세트는 0.5로 세요.</div>
         <div class="pt-table">${rows}</div>
         <p class="muted small" style="margin:8px 0 0">매 세트 한계까지 밀지 말고 RIR 1~2(RPE 8~9, 마지막에 1~2개 더 할 수 있는 힘)를 남기세요. 더블 프로그레션으로 진행하세요. 모든 세트에서 목표 횟수 상단을 채우면 다음번에 무게를 한 단계만 올리면 돼요. 매번 올릴 필요는 없어요. 통증·찌릿함이 있으면 즉시 멈추고 전문가와 상담하세요. 의학적 진단이 아니에요. <a href="#/evidence">근거</a></p>
       </div>
@@ -532,6 +551,6 @@
     attach,
     GROUPS, PAT, HIGH_EFF, sessionStatus, weekStatus, countToday, countWeek, todayTotalSets,
     patternsDone, buildAdvice, cardHtml, intensityHtml, bindCard, pickRecs, recLine,
-    pickHighEff, historyMap, diagnose, completeSection, bindComplete
+    pickHighEff, historyMap, diagnose, completeSection, bindComplete, weekBounds, sessionBounds, sessionStatus, weekStatus
   };
 })(window);

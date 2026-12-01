@@ -128,6 +128,7 @@
         ? `권장: ${reps} · 대화가 조금 힘든 중강도`
         : `권장: ${setTarget}세트 · ${reps} · 휴식 ${pre.rest}${pre.rirText ? ` · ${pre.rirText}` : ''}`
     };
+    if (w.TRAIN && typeof w.TRAIN.adjustRx === 'function' && w.TRAIN.isActive()) w.TRAIN.adjustRx(rec, ex);
     return rec;
   }
   function line(ex, opts) { return forEx(ex, opts).line; }
@@ -140,12 +141,13 @@
       ? `<span class="rx-prog${rx.today >= rx.setTarget ? ' ok' : ''}">오늘 ${esc(rx.progress)}</span>`
       : '';
     const hint = rx.hint ? `<p class="muted small rx-hint">${esc(rx.hint)}</p>` : '';
+    const prof = rx.profileLabel ? `<div class="tr-badge"><span class="tr-tag">${esc(rx.profileLabel)}</span> <span class="muted small">${esc(rx.profileWhy || '')}</span></div>` : '';
     const dp = rx.kind === 'cardio'
       ? ''
       : `<p class="muted small" style="margin:4px 0 0">모든 세트에서 횟수 상단을 채우면 다음에 무게를 한 단계만 올리세요. 유지도 정상이에요. ${evLink()}</p>`;
     return `<div class="rx-box" id="${oId(opts)}">
       <div class="rx-line"><b>${esc(rx.line)}</b>${prog}</div>
-      ${hint}${dp}
+      ${prof}${hint}${dp}
     </div>`;
   }
   function oId(opts) { return (opts && opts.id) || 'rxCard'; }
@@ -164,6 +166,7 @@
         ${rirCell}
       </div>
       <p class="muted small" style="margin:8px 0 0">${esc(rx.line)}</p>
+      ${rx.profileLabel ? `<div class="tr-badge"><span class="tr-tag">${esc(rx.profileLabel)}</span> <span class="muted small">${esc(rx.profileWhy || '')}</span></div>` : ''}
       ${hint}
       ${(opts && opts.incHtml) ? `<p class="muted small" style="margin:8px 0 0">${opts.incHtml}</p>` : ''}
       <p class="muted small" style="margin:8px 0 0">종목당 2~4세트는 논문이 정한 값이 아니라, 주간 볼륨을 종목 단위로 나눈 실전 코칭 범위예요. ${evLink()}</p>
