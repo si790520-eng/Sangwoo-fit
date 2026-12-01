@@ -34,7 +34,7 @@ main{padding:14px 14px 20px;max-width:640px;margin:0 auto}
 .ex-name button{background:none;border:0;padding:0;font-weight:700;font-size:18px;text-align:left;cursor:pointer}
 .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--card2);color:var(--muted);margin-right:4px}
 .sets{width:100%;border-collapse:collapse}
-.set-row{display:grid;grid-template-columns:34px 1fr 1fr 44px 44px;gap:6px;align-items:center;margin-bottom:6px}
+.set-row{display:grid;grid-template-columns:34px 1fr 1fr 40px 36px 36px;gap:6px;align-items:center;margin-bottom:6px}
 .set-row.hdr{font-size:12px;color:var(--muted);margin-bottom:4px}
 .set-no{text-align:center;color:var(--muted);font-weight:700}
 .set-row input{width:100%;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);text-align:center;font-size:18px;font-weight:600;padding:0 4px}
@@ -297,3 +297,19 @@ details.guide summary{cursor:pointer;font-weight:700;font-size:14px}
 .ingbox{margin-top:8px;padding:10px;border-radius:10px;background:#1a1f27}
 .ingbox ul{margin:6px 0 0;padding-left:18px}
 .ingbox li{margin:4px 0;line-height:1.4}
+
+.set-chk{width:40px;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:18px;font-weight:700;color:var(--muted)}
+.set-chk.on,.set-row.done .set-chk{background:var(--accent);color:#fff;border-color:transparent}
+.set-row.done input{opacity:.92}
+.tr-badge{margin:6px 0 4px;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.tr-tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent);color:#fff}
+.ev-list{margin:0;padding-left:1.2em}
+.ev-list li{margin:0 0 6px}
+.rt-alt{margin-top:4px;line-height:1.4}
+.rt-rec{outline:2px solid var(--accent);border-radius:14px}
+.he-alt{margin:4px 0 0}
+.tr-card label{display:block;font-size:13px;margin:10px 0 4px;font-weight:600}
+.tr-card select,.tr-card input[type=number]{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px}
+.tr-avoid{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.tr-avoid label{display:flex;align-items:center;gap:6px;margin:0;font-weight:500;padding:8px 10px;border:1px solid var(--line);border-radius:999px}
+.tr-avoid input{width:18px;height:18px}

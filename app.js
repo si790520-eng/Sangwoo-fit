@@ -7,6 +7,7 @@ const app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const r1 = n => Math.round(n * 10) / 10;
 const fmt = n => r1(n).toLocaleString('ko-KR');
+const setLogged = s => !!(s && s.r > 0 && s.done !== false);
 const DAYS = ['일','월','화','수','목','금','토'];
 
 // ───────── 날짜
@@ -56,7 +57,12 @@ function normalize(d) {
   out.custom = (d.custom || []).filter(c => c && c.id && c.name).map(c => c.group === '코어' ? { ...c, group: '복근' } : c);
   out.meta = isObj(d.meta) ? d.meta : {};
   for (const [k, v] of Object.entries(d.workouts || {})) {
-    const items = v.map(it => ({ exId: it.exId, sets: it.sets.map(s => ({ w: num(s.w), r: num(s.r) })) }));
+    const items = v.map(it => ({ exId: it.exId, sets: it.sets.map(s => {
+      const o = { w: num(s.w), r: num(s.r) };
+      if (s.done === false) o.done = false;
+      if (s.done === true) o.done = true;
+      return o;
+    }) }));
     if (items.length) out.workouts[k] = items;
   }
   for (const [k, v] of Object.entries(d.meals || {})) { const items = v.map(normEntry); if (items.length) out.meals[k] = items; }
@@ -100,7 +106,7 @@ const LOAD_LBL = { barbell: '바벨', dumbbell: '덤벨 (한 손 기준)', machi
 // ───────── 지표 계산
 const epley = (w, r) => r <= 1 ? w : w * (1 + r / 30);
 function metrics(ex, sets) {
-  const v = (sets || []).filter(s => s.r > 0);
+  const v = (sets || []).filter(setLogged);
   if (!v.length) return null;
   const w = s => s.w || 0;
   const top = Math.max(...v.map(w));
@@ -154,7 +160,7 @@ function sessionsFor(exId) {
     const it = db.workouts[date].find(i => i.exId === exId);
     if (!it) continue;
     const m = metrics(ex, it.sets);
-    if (m) out.push({ date, sets: it.sets.filter(s => s.r > 0), m });
+    if (m) out.push({ date, sets: it.sets.filter(setLogged), m });
   }
   return out;
 }
@@ -668,7 +674,7 @@ function buildReview(date) {
     if (pr) tip = '오늘 PR이에요! 🎉 ' + tip;
     const stall = reviewStall(r.ex.id, date);
     if (stall) tip += ` 최근 ${stall.n}번은 큰 변화 없이 비슷했어요. 조급해하지 말고 같은 무게로 횟수를 차근히 쌓아 봐요.`;
-    return { id: r.ex.id, name: r.ex.name, group: r.ex.group, sets: r.m.sets, pr, stall: stall && stall.n, cmp, tip, dir, setsText: setsText(r.ex, r.it.sets.filter(s => s.r > 0)) };
+    return { id: r.ex.id, name: r.ex.name, group: r.ex.group, sets: r.m.sets, pr, stall: stall && stall.n, cmp, tip, dir, setsText: setsText(r.ex, r.it.sets.filter(setLogged)) };
   });
   const wk = loggedWeeklySets(date);
   const used = new Set(rows.map(r => r.ex.id));
@@ -843,10 +849,14 @@ function exCard(it, i) {
   const wLbl = ex.type === 'weight' ? 'kg' : ex.type === 'assist' ? '보조 kg' : ex.type === 'cardio' ? 'km' : '추가 kg';
   const rows = it.sets.map((s, k) => {
     const p = ph(k);
-    return `<div class="set-row" data-k="${k}">
+    const checked = setLogged(s);
+    const wph = p ? fmt(p.w || 0) : (ex.type === 'weight' || ex.type === 'assist' ? 'kg' : ex.type === 'cardio' ? '선택' : '0');
+    const rph = p ? (ex.type === 'weight' && s.w != null && p.w != null && s.w > p.w ? planRange(ex)[0] : p.r) : unitR(ex);
+    return `<div class="set-row${checked ? ' done' : ''}" data-k="${k}">
       <div class="set-no">${k + 1}</div>
-      <input inputmode="decimal" type="number" step="${ex.type === 'cardio' ? '0.01' : '0.5'}" min="0" data-f="w" value="${s.w ?? ''}" placeholder="${p ? fmt(p.w || 0) : (ex.type === 'weight' || ex.type === 'assist' ? 'kg' : ex.type === 'cardio' ? '선택' : '0')}" aria-label="${k + 1}세트 ${wLbl}">
-      <input inputmode="numeric" type="number" step="1" min="0" data-f="r" value="${s.r ?? ''}" placeholder="${p ? (ex.type === 'weight' && s.w != null && p.w != null && s.w > p.w ? progRange(ex)[0] : p.r) : unitR(ex)}" aria-label="${k + 1}세트 ${unitR(ex)}">
+      <input inputmode="decimal" type="number" step="${ex.type === 'cardio' ? '0.01' : '0.5'}" min="0" data-f="w" value="${s.w ?? ''}" placeholder="${wph}" aria-label="${k + 1}세트 ${wLbl}">
+      <input inputmode="numeric" type="number" step="1" min="0" data-f="r" value="${s.r ?? ''}" placeholder="${rph}" aria-label="${k + 1}세트 ${unitR(ex)}">
+      <button type="button" class="set-chk${checked ? ' on' : ''}" data-act="check" aria-pressed="${checked ? 'true' : 'false'}" aria-label="${k + 1}세트 완료">${checked ? '✓' : ''}</button>
       <button class="mini dup" data-act="dup" aria-label="세트 복사">복사</button>
       <button class="mini del" data-act="del" aria-label="세트 삭제">✕</button>
     </div>`;
@@ -859,11 +869,12 @@ function exCard(it, i) {
       ${SEL.log.on ? '' : `<button class="mini del" data-act="rmEx" aria-label="운동 삭제" style="width:44px">🗑</button>`}
     </div>
     ${window.RX ? window.RX.cardHtml(ex, { date: curDate, todaySets: (metrics(ex, it.sets) || {}).sets || 0, id: 'rx-' + i }) : ''}
-    ${it.sets.length ? `<div class="set-row hdr"><div style="text-align:center">세트</div><div style="text-align:center">${wLbl}</div><div style="text-align:center">${unitR(ex)}</div><div></div><div></div></div>` : ''}
+    ${it.sets.length ? `<div class="set-row hdr"><div style="text-align:center">세트</div><div style="text-align:center">${wLbl}</div><div style="text-align:center">${unitR(ex)}</div><div style="text-align:center">완료</div><div></div><div></div></div>` : ''}
     <div class="rows">${rows}</div>
     <div class="actions">
       <button class="btn sm" data-act="add">＋ 세트 추가</button>
-      ${prev && !it.sets.some(s => s.r > 0) ? `<button class="btn sm" data-act="loadPrev">↺ 지난번 그대로</button>` : ''}
+      ${prev && !it.sets.some(setLogged) ? `<button class="btn sm" data-act="loadPrev">↺ 지난번 그대로</button>` : ''}
+      ${(window.TRAIN && window.TRAIN.altsFor && window.TRAIN.altsFor(it.exId)[0]) ? `<button class="btn sm" data-act="swapAlt">없음/대체</button>` : ''}
     </div>
     <div class="cmp" id="cmp-${i}">${cmpHtml(it)}</div>
   </section>`;
@@ -971,14 +982,14 @@ function bindCards() {
       renderDaySum();
     });
     bindLongPress(card, {
-      ignore: e => !!e.target.closest('input, textarea, select, .mini, .actions, [data-act="dup"], [data-act="del"], [data-act="add"], [data-act="loadPrev"], [data-act="rmEx"]'),
+      ignore: e => !!e.target.closest('input, textarea, select, .mini, .actions, .set-chk, [data-act="dup"], [data-act="del"], [data-act="add"], [data-act="loadPrev"], [data-act="rmEx"], [data-act="check"], [data-act="swapAlt"]'),
       onLong: () => { SEL.log.set.add(i); enterSelect('log', renderLog); }
     });
     card.addEventListener('click', e => {
       if (SEL.log.on) {
         const actEl = e.target.closest('[data-act]');
         const act0 = actEl && actEl.dataset.act;
-        const setEdit = e.target.closest('input') || (act0 && ['add', 'dup', 'del', 'loadPrev'].includes(act0));
+        const setEdit = e.target.closest('input') || (act0 && ['add', 'dup', 'del', 'loadPrev', 'check', 'swapAlt'].includes(act0));
         if (!setEdit) {
           if (SEL.log.set.has(i)) SEL.log.set.delete(i); else SEL.log.set.add(i);
           renderLog();
@@ -991,15 +1002,47 @@ function bindCards() {
       if (act === 'open') return go('#/ex/' + encodeURIComponent(it.exId) + '/records');
       if (act === 'rmEx') {
         (async () => {
-          if (it.sets.some(s => s.r > 0) && !await appConfirm(`${exById(it.exId).name} 기록을 삭제할까요?`)) return;
+          if (it.sets.some(setLogged) && !await appConfirm(`${exById(it.exId).name} 기록을 삭제할까요?`)) return;
           db.workouts[curDate].splice(i, 1); save(); renderLog(); toast('삭제했어요');
         })();
         return;
       }
-      if (act === 'add') { const last = it.sets[it.sets.length - 1]; it.sets.push(last ? { ...last } : { w: null, r: null }); }
-      if (act === 'dup') it.sets.splice(k + 1, 0, { ...it.sets[k] });
+      if (act === 'check') {
+        const s = it.sets[k];
+        if (!s) return;
+        if (s.done === false || s.done == null) {
+          if (exById(it.exId).type === 'weight' && !(s.w > 0)) { toast('무게를 먼저 입력하세요'); return; }
+          if (!(s.r > 0)) { toast('횟수를 먼저 입력하세요'); return; }
+          s.done = true;
+        } else {
+          s.done = false;
+        }
+        save(); renderLog();
+        return;
+      }
+      if (act === 'swapAlt') {
+        const alts = window.TRAIN && window.TRAIN.altsFor ? window.TRAIN.altsFor(it.exId) : [];
+        if (!alts[0]) return toast('바로 바꿀 대체 종목이 없어요. 바꾸기에서 골라 주세요');
+        const a = alts[0], old = it.exId;
+        refillItem(it, a.id);
+        save(); renderLog();
+        toast(`${a.name}으로 바꿨어요. ${a.reason}`);
+        return;
+      }
+      if (act === 'add') {
+        const last = it.sets[it.sets.length - 1];
+        const row = last ? { w: last.w, r: last.r } : { w: null, r: null };
+        if ((it.sets || []).some(s => 'done' in s)) row.done = false;
+        it.sets.push(row);
+      }
+      if (act === 'dup') {
+        const src = it.sets[k];
+        const row = { w: src.w, r: src.r };
+        if ((it.sets || []).some(s => 'done' in s) || src.done === false) row.done = false;
+        it.sets.splice(k + 1, 0, row);
+      }
       if (act === 'del') it.sets.splice(k, 1);
-      if (act === 'loadPrev') { const p = prevSession(it.exId, curDate); if (p) it.sets = p.sets.map(s => ({ w: s.w, r: s.r })); toast('지난번 세트를 불러왔어요. 수정해서 쓰세요!'); }
+      if (act === 'loadPrev') { const p = prevSession(it.exId, curDate); if (p) it.sets = p.sets.map(s => ({ w: s.w, r: s.r, done: false })); toast('지난번 세트를 불러왔어요. 확인하고 체크하세요!'); }
       save(); renderLog();
       if (act === 'add') { const rows = $(`.ex-card[data-i="${i}"]`).querySelectorAll('.set-row[data-k]'); const inp = rows[rows.length - 1]?.querySelector('input[data-f="r"]'); inp && inp.focus(); }
     });
@@ -1327,7 +1370,7 @@ function coachText(days = 14) {
   const dates = [...new Set([...Object.keys(db.workouts), ...Object.keys(db.meals), ...Object.keys(db.weights)])].sort().filter(d => d >= from);
   for (const d of dates) {
     lines.push(`\n${d} ${labelD(d).split(' ').pop()}${db.weights[d] ? ` · 체중 ${fmt(db.weights[d])}kg` : ''}`);
-    for (const it of db.workouts[d] || []) { const ex = exById(it.exId); const v = it.sets.filter(s => s.r > 0); if (v.length) lines.push(`- ${ex.name}: ${setsText(ex, v)}${ex.type === 'weight' ? ` (볼륨 ${fmt(metrics(ex, v).volume)}kg)` : ''}`); }
+    for (const it of db.workouts[d] || []) { const ex = exById(it.exId); const v = it.sets.filter(setLogged); if (v.length) lines.push(`- ${ex.name}: ${setsText(ex, v)}${ex.type === 'weight' ? ` (볼륨 ${fmt(metrics(ex, v).volume)}kg)` : ''}`); }
     const tot = dayTotals(d);
     if (tot.count) {
       for (const m of MEALS) { const es = (db.meals[d] || []).filter(e => e.meal === m); if (es.length) lines.push(`- ${m}: ${es.map(e => `${e.name}${e.qty !== 1 ? ` ×${fmt(e.qty)}` : ''}(${fmt(e.kcal * e.qty)}kcal, 단 ${fmt(e.protein * e.qty)}g)`).join(', ')}`); }
@@ -1341,8 +1384,9 @@ async function copy(t) { try { await navigator.clipboard.writeText(t); toast('�
 function renderSettings() {
   setTitle('설정 · 백업');
   const n = Object.keys(db.workouts).length, nm = Object.keys(db.meals).length, nw = Object.keys(db.weights).length;
-  const sets = Object.values(db.workouts).flat().reduce((a, it) => a + it.sets.filter(s => s.r > 0).length, 0);
+  const sets = Object.values(db.workouts).flat().reduce((a, it) => a + it.sets.filter(setLogged).length, 0);
   app.innerHTML = `${profileCardHtml()}
+    ${trainCardHtml()}
     ${gymCardHtml()}
     <div class="card"><h3 style="margin:0 0 6px">💾 데이터 백업</h3>
       <p class="muted small" style="margin:0 0 10px">기록은 이 폰의 브라우저에만 저장돼요. 브라우저 데이터를 지우거나 폰을 바꾸면 사라질 수 있으니 가끔 백업해 주세요.<br>현재: 운동 ${n}일 · ${sets}세트 · 식단 ${nm}일 · 체중 ${nw}회${db.meta.lastBackup ? ` · 마지막 백업 ${labelD(db.meta.lastBackup)}` : ' · 아직 백업 안 함'}</p>
@@ -1362,7 +1406,7 @@ function renderSettings() {
       <p class="small" style="margin:0">아이폰: 사파리 하단 <b>공유</b> → <b>홈 화면에 추가</b><br>안드로이드: 크롬 메뉴(⋮) → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b><br><span class="muted">한 번 열고 나면 인터넷 없이도 동작해요.</span></p></div>
     <button class="btn block" id="evBtn" style="margin-bottom:12px">📚 계산·음식 데이터 근거 (논문·출처)</button>
     <button class="btn danger block" id="wipe">전체 기록 삭제</button>
-    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v19 · 상우님 전용 💪</p>`;
+    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v20 · 상우님 전용 💪</p>`;
   $('#evBtn').onclick = () => go('#/evidence');
   const fname = () => `fitlog-backup-${todayStr()}.json`;
   const markBackup = () => { db.meta.lastBackup = todayStr(); save(); };
@@ -1380,6 +1424,7 @@ function renderSettings() {
   $('#coach').onclick = () => copy(coachText());
   $('#pasteImp').onclick = () => openPasteImport();
   bindProfile();
+  bindTrainCard();
   bindGymCard();
   let mode = 'merge';
   $('#impMerge').onclick = () => { mode = 'merge'; $('#impFile').click(); };
@@ -1486,7 +1531,7 @@ function renderEvidence() {
       <p class="small" id="evRx"><b>반복 범위</b>: Schoenfeld, Grgic, Ogborn, Krieger (2017) 메타분석에서, 저부하(≤60% 1RM)와 고부하(>60% 1RM) 모두 <b>실패 근처까지</b> 수행하면 근비대는 비슷했고, 1RM 근력은 고부하가 더 컸어요${ref('load17')}. 그래서 앱은 복합 프리웨이트를 6~10회, 머신 복합을 8~12회, 고립을 10~15회(이미 12회 이상이던 종목은 그대로)로 나눠 근비대와 근력 자극을 같이 노려요. 횟수 자체보다 실패에 가까운 노력이 더 중요해요.</p>
       <p class="small"><b>휴식</b>: Schoenfeld 등 (2016)은 훈련된 남성을 대상으로 세트 사이 휴식 3분과 1분을 비교했을 때, 3분 쪽이 근력(벤치·스쿼트 1RM)과 앞허벅지 근두께 증가가 더 컸어요${ref('rest16')}. 삼두 두께는 3분 쪽이 커지는 경향만 있었어요(p=0.06). 앱은 대근육 복합에 2~3분, 머신·보조 복합에 90초~2분, 고립·코어에 60~90초(코어는 60초)를 권해요. 고립의 짧은 휴식은 이 연구가 고립만 따로 비교한 결과는 아니고, 복합 운동의 3분 우위를 참고한 실전 구분이에요.</p>
       <p class="small"><b>종목당 세트 수</b>: 종목마다 2~4세트(복합 3~4, 머신·보조 3, 고립·코어 2~3)는 위 논문들이 “이 종목은 반드시 N세트”라고 정한 값이 아니에요. 주간 부위 볼륨(주 10세트 이상, 코칭 상한 대근육 18·소근육 14)${ref('vol')}을 한 세션·한 종목으로 나눈 실전 범위예요. 이번 주 해당 부위가 이미 상한에 가까우면 권장 세트를 하한으로, 부족하면 상한으로 안내해요.</p>
-      <p class="small"><b>빈도</b>: 같은 양을 기준으로 부위마다 <b>주 2번 이상</b> 훈련하는 쪽이 주 1번보다 근비대에 유리했어요${ref('freq')}. 그래서 3·4·5회 루틴 모두 큰 부위를 주 2번씩 넣었어요.</p>
+      <p class="small"><b>빈도</b>: 같은 양을 기준으로 부위마다 <b>주 2번 이상</b> 훈련하는 쪽이 주 1번보다 근비대에 유리했어요${ref('freq')}. 그래서 3·4·5회 루틴 모두 큰 부위를 주 2번씩 넣었어요. 주 3번이 2번보다 더 나은지는 그 연구에서 아직 결론이 나지 않았어요.</p>
       <p class="small"><b>세트 세는 법</b>: 그 부위가 주동근이면 1세트, 보조근이면 0.5세트로 세요. 0.5는 널리 쓰이는 어림 규칙이고 정확한 값은 아니에요. 반복 범위·휴식은 위의 더블 프로그레션 규칙과 같아요(다관절 머신 1분 30초~2분, 고립 1~1분 30초).</p></div>
     <div class="card ev"><h3>🏷️ 짐80·파나타 기구 목록 출처</h3>
       <p class="small">모델명과 모델 번호는 아래 자료에 실린 것만 넣었어요. 헬스장마다 갖춘 기구·연식이 달라서 이름이 조금 다를 수 있어요. 동작 방법·자세 그림은 같은 동작의 기본 운동과 같고, 상위 %는 같은 종류 기구 표가 맞는 경우(주로 핀 머신, 레그프레스·핵스쿼트 등)만 보여 줘요.</p>
@@ -2087,6 +2132,63 @@ function targetSummaryHtml() {
       <div><span class="muted small">단백질</span><b>${t.protein}g</b></div><div><span class="muted small">탄수화물</span><b>${t.carbs}g</b></div><div><span class="muted small">지방</span><b>${t.fat}g</b></div></div>
     <p class="muted small" style="margin:8px 0 0">${db.profile.kcalOverride ? '칼로리는 직접 입력한 값이에요.' : `${g.lbl}: ${g.desc}${t.floorHit ? ' · 너무 낮지 않게 최소치로 맞췄어요' : ''}.`} 지방은 칼로리의 25%, 나머지는 탄수화물로 계산해요.${Object.keys(db.weights).length ? ' 체중 기록이 있으면 최신 체중을 써요.' : ''} 공식: Mifflin-St Jeor (1990). <a href="#/evidence">근거 보기</a></p>`;
 }
+
+function trainCardHtml() {
+  const T = window.TRAIN;
+  if (!T) return '';
+  const saved = T.isActive();
+  const p = T.get();
+  const sel = (v, x) => String(v) === String(x) ? 'selected' : '';
+  const opts = (obj) => Object.values(obj).map(x => `<option value="${x.id}" ${sel(p[x.id ? (obj === T.LEVELS ? 'level' : obj === T.GOALS ? 'goal' : 'recovery') : ''] , x.id)}>${x.lbl}</option>`).join('');
+  const lv = Object.values(T.LEVELS).map(x => `<option value="${x.id}" ${sel(p.level, x.id)}>${x.lbl}</option>`).join('');
+  const gl = Object.values(T.GOALS).map(x => `<option value="${x.id}" ${sel(p.goal, x.id)}>${x.lbl}</option>`).join('');
+  const rc = Object.values(T.RECOVERY).map(x => `<option value="${x.id}" ${sel(p.recovery, x.id)}>${x.lbl}</option>`).join('');
+  const days = [2, 3, 4, 5, 6].map(d => `<option value="${d}" ${sel(p.days, d)}>주 ${d}일</option>`).join('');
+  const av = T.AVOID.map(a => `<label><input type="checkbox" data-tr-av="${a.id}" ${p.avoid.includes(a.id) ? 'checked' : ''}>${a.lbl}</label>`).join('');
+  const note = saved
+    ? `<p class="muted small" style="margin:8px 0 0">저장된 프로필 기준으로 권장 세트·반복·분할을 맞춰요.</p>`
+    : `<p class="muted small" style="margin:8px 0 0">아래는 상우님께 제안하는 기본값(중급·근비대·주 4일)이에요. <b>처음 값을 바꾸면 저장</b>되고, 그 전까지는 기존 권장값을 그대로 써요.</p>`;
+  return `<div class="card tr-card" id="trainProf"><h3 style="margin:0 0 6px">🏋️ 내 운동 프로필</h3>
+    ${note}
+    <div class="grid2">
+      <div class="field"><label>경력</label><select data-tr="level">${lv}</select></div>
+      <div class="field"><label>운동 목표</label><select data-tr="goal">${gl}</select></div>
+      <div class="field"><label>주당 가능한 날</label><select data-tr="days">${days}</select></div>
+      <div class="field"><label>한 번 운동 시간 (분)</label><input data-tr="minutes" type="number" inputmode="numeric" min="20" max="180" value="${p.minutes}"></div></div>
+    <div class="field"><label>최근 회복 (잠·스트레스)</label><select data-tr="recovery">${rc}</select></div>
+    <div class="field"><label>피하고 싶은 부위 (통증·불편)</label>
+      <div class="tr-avoid">${av}</div>
+      <p class="muted small" style="margin:8px 0 0">${esc(T.AVOID_NOTE)}</p>
+    </div></div>`;
+}
+function bindTrainCard() {
+  const T = window.TRAIN;
+  if (!T || !$('#trainProf')) return;
+  const persist = () => {
+    const box = $('#trainProf');
+    const avoid = [...box.querySelectorAll('[data-tr-av]:checked')].map(el => el.dataset.trAv);
+    const partial = { avoid };
+    box.querySelectorAll('[data-tr]').forEach(el => {
+      const k = el.dataset.tr;
+      partial[k] = k === 'days' || k === 'minutes' ? Number(el.value) : el.value;
+    });
+    T.save(partial);
+    if (db.routine && T.applyAvoidToDays && partial.avoid.length) {
+      const r0 = T.applyAvoidToDays(db.routine.days);
+      if (r0.changed && r0.changed.length) {
+        db.routine.days = r0.days;
+        toast(`통증 부위를 피해 ${r0.changed.length}종목을 바꿨어요. ${T.AVOID_NOTE}`);
+      }
+    }
+    save();
+    const tgt = $('#tgt');
+    // keep profile target; refresh badge context by re-rendering settings only if already saved? stay on page.
+  };
+  $('#trainProf').querySelectorAll('[data-tr], [data-tr-av]').forEach(el => {
+    el.addEventListener('change', persist);
+  });
+}
+
 function bindProfile() {
   const box = $('#profile'); if (!box) return;
   $('#tgt').innerHTML = targetSummaryHtml();
@@ -2301,34 +2403,71 @@ function weeklyHtml(days) {
     <p class="muted small" style="margin:0 0 8px">진한 막대 = 그 부위가 주동근인 세트, 연한 막대 = 보조로 쓰이는 세트(0.5세트로 셈). 초록 띠가 주 10~20세트 구간이에요.</p>${rows}
     <p class="muted small" style="margin:8px 0 0">어깨 앞·삼두처럼 프레스에서 보조로 많이 쓰이는 부위는 따로 안 해도 괜찮아요. 처음엔 범위 아래쪽으로 시작해 회복이 잘 되면 세트를 늘려요. <a href="#/evidence">근거</a></p></div>`;
 }
+function altLineHtml(exId) {
+  if (!(window.TRAIN && window.TRAIN.altsFor)) return '';
+  const alts = window.TRAIN.altsFor(exId);
+  if (!alts.length) return `<div class="rt-alt muted small">같은 부위 대체 종목이 아직 없어요.</div>`;
+  return `<div class="rt-alt muted small">없으면: ${alts.map(a => esc(a.name)).join(' · ')} — ${esc(alts[0].reason)}</div>`;
+}
 function dayCardHtml(d, di, edit) {
   const sets = d.items.reduce((a, it) => a + it.sets, 0);
   return `<section class="card rt-day" data-d="${di}"><div class="rt-dh"><h3>${di + 1}일차 · ${esc(d.name)}</h3><span class="muted small">${d.items.length}종목 · ${sets}세트</span></div>
     ${d.items.map((it, k) => { const ex = exById(it.exId); return `<div class="rt-it" data-k="${k}">
-      <div class="rt-t"><a href="#/ex/${encodeURIComponent(ex.id)}/guide">${esc(ex.name)}</a><div class="s">${brandTag(ex)}${esc(rtLine(ex, it.sets))}</div>${it.note ? `<div class="rt-note">💡 ${esc(it.note)}</div>` : ''}</div>
-      ${edit ? `<div class="rt-ed"><button class="mini" data-act="minus" aria-label="세트 줄이기">−</button><button class="mini" data-act="plus" aria-label="세트 늘리기">＋</button><button class="mini" data-act="swap">바꾸기</button><button class="mini del" data-act="rm" aria-label="운동 빼기">✕</button></div>` : ''}</div>`; }).join('')}
+      <div class="rt-t"><a href="#/ex/${encodeURIComponent(ex.id)}/guide">${esc(ex.name)}</a><div class="s">${brandTag(ex)}${esc(rtLine(ex, it.sets))}</div>${altLineHtml(it.exId)}${it.note ? `<div class="rt-note">💡 ${esc(it.note)}</div>` : ''}${it.swapReason ? `<div class="rt-note">↩ ${esc(it.swapReason)}</div>` : ''}</div>
+      <div class="rt-ed">${edit ? `<button class="mini" data-act="minus" aria-label="세트 줄이기">−</button><button class="mini" data-act="plus" aria-label="세트 늘리기">＋</button>` : ''}<button class="mini" data-act="swapAlt">없음/대체</button>${edit ? `<button class="mini" data-act="swap">바꾸기</button><button class="mini del" data-act="rm" aria-label="운동 빼기">✕</button>` : ''}</div></div>`; }).join('')}
     ${edit ? `<button class="btn sm" data-act="addIt" style="margin-top:6px">＋ 운동 추가</button>` : ''}</section>`;
 }
 const RT_WHY = `<div class="card rt-why"><h3 style="margin:0 0 6px">🧭 이렇게 짰어요</h3><p class="small" style="margin:0">· 부위마다 <b>주 10~20세트</b> 정도 (주당 세트가 많을수록 근육이 더 늘어나는 경향, 10세트 이상이 그보다 적은 것보다 효과가 컸어요)<br>· 부위마다 <b>주 2번</b> (같은 양이면 주 1번보다 2번이 근비대에 유리했어요)<br>· 머신·케이블 위주, 세트마다 <b>여유 1~2회</b> 남기고 반복 범위 위쪽을 채우면 무게 한 칸 올려요<br>· 체중 관리(리컴프) 중이면 세트를 무리하게 늘리기보다 꾸준히 하는 게 우선이에요. <a href="#/evidence">근거</a></p></div>`;
+function routineWhyHtml() {
+  return (window.TRAIN && window.TRAIN.evidenceHtml) ? window.TRAIN.evidenceHtml() : RT_WHY;
+}
 function renderRoutine(parts = []) {
   const [mode, arg] = parts;
   if (mode === 'tpl' && rtTpl(arg)) {
-    const t = rtTpl(arg), days = buildTpl(t);
+    const t = rtTpl(arg);
+    if (!rtDraft || rtDraft.id !== t.id) rtDraft = { id: t.id, days: buildTpl(t) };
+    const days = rtDraft.days;
     setTitle(t.name);
     const gymHint = t.gym && window.GYMS[t.gym] ? `<p class="small muted" style="margin:6px 0 0">📍 ${esc(window.GYMS[t.gym].name)} 공개 글·사진 기준이에요. 모델까지 확인된 머신은 없어서 💡 메모에 바꿀 거리를 적었어요. <a href="#/gym">기구 목록·출처 보기</a></p>` : '';
     app.innerHTML = `<div class="card"><p style="margin:0">${esc(t.desc)}</p>${gymHint ? gymHint : myBrands().length ? `<p class="small muted" style="margin:6px 0 0">🏷️ 내 헬스장 기구(${myBrands().map(b => window.BRANDS[b]).join('·')})로 맞췄어요. 시작한 뒤 종목마다 바꿀 수 있어요.</p>` : `<p class="small muted" style="margin:6px 0 0">설정 → <b>내 헬스장 기구</b>에서 짐80·파나타를 고르면 그 기구로 바꿔 드려요.</p>`}</div>
       ${weeklyHtml(days)}${days.map((d, i) => dayCardHtml(d, i, false)).join('')}
       <button class="btn primary block" id="useTpl" style="min-height:54px">✅ 이 루틴으로 시작</button>`;
+    const bindDayAlts = (arr, rerender) => {
+      app.querySelectorAll('.rt-day [data-act="swapAlt"]').forEach(b => {
+        b.onclick = () => {
+          const row = b.closest('[data-k]'), day = b.closest('[data-d]');
+          if (!row || !day) return;
+          const di = +day.dataset.d, k = +row.dataset.k, it = arr[di].items[k];
+          const alts = window.TRAIN && window.TRAIN.altsFor ? window.TRAIN.altsFor(it.exId) : [];
+          if (!alts[0]) return toast('바로 바꿀 대체 종목이 없어요. 바꾸기에서 골라 주세요');
+          const a = alts[0], old = it.exId;
+          it.exId = a.id; it.swapReason = a.reason; delete it.note;
+          retargetToday(old, a.id);
+          if (db.routine) save();
+          toast(`${a.name}으로 바꿨어요. ${a.reason}`);
+          rerender();
+        };
+      });
+    };
+    bindDayAlts(days, () => renderRoutine(['tpl', arg]));
     $('#useTpl').onclick = async () => {
       if (db.routine && !await appConfirm('지금 루틴을 이 루틴으로 바꿀까요? (운동 기록은 그대로예요)')) return;
-      db.routine = { tpl: t.id, days, next: 0, log: {} }; save(); toast('루틴을 저장했어요! 오늘 탭에서 바로 시작할 수 있어요'); go('#/routine');
+      let daysUse = days;
+      if (window.TRAIN && window.TRAIN.isActive() && window.TRAIN.applyAvoidToDays) {
+        const r0 = window.TRAIN.applyAvoidToDays(days);
+        daysUse = r0.days;
+        if (r0.changed && r0.changed.length) toast(`통증 부위를 피해 ${r0.changed.length}종목을 바꿨어요. ${window.TRAIN.AVOID_NOTE}`);
+      }
+      db.routine = { tpl: t.id, days: daysUse, next: 0, log: {} }; rtDraft = null; save(); toast('루틴을 저장했어요! 오늘 탭에서 바로 시작할 수 있어요'); go('#/routine');
     };
     return;
   }
   if (mode === 'list' || !db.routine) {
     setTitle('추천 루틴');
-    app.innerHTML = `${RT_WHY}${rtVisible().map(t => { const days = buildTpl(t), w = weeklySets(days); const ok = MUSCLE_CATS.filter(([n]) => !['어깨 앞', '복근'].includes(n)).filter(([n]) => w[n].d + w[n].i / 2 >= 10).length;
-      return `<button class="list-item rt-tpl" data-t="${t.id}"><div><div class="t">${esc(t.name)} ${t.gym ? '<span class="tag brand">📍 내 헬스장</span>' : ''}${db.routine && db.routine.tpl === t.id ? '<span class="tag">사용 중</span>' : ''}</div><div class="s">${esc(t.desc)}</div><div class="s">${days.map(d => esc(d.name)).join(' · ')} · 주요 부위 ${ok}/10곳 주 10세트 이상</div></div><span class="chev">›</span></button>`; }).join('')}`;
+    const recId = (window.TRAIN && window.TRAIN.isActive()) ? window.TRAIN.splitFor().id : null;
+    const recNote = recId ? window.TRAIN.splitFor() : null;
+    app.innerHTML = `${routineWhyHtml()}${recNote ? window.TRAIN.profileBadge(recNote.note) : ''}${rtVisible().map(t => { const days = buildTpl(t), w = weeklySets(days); const ok = MUSCLE_CATS.filter(([n]) => !['어깨 앞', '복근'].includes(n)).filter(([n]) => w[n].d + w[n].i / 2 >= 10).length;
+      return `<button class="list-item rt-tpl${recId === t.id ? ' rt-rec' : ''}" data-t="${t.id}"><div><div class="t">${esc(t.name)} ${recId === t.id ? '<span class="tag">내 프로필 추천</span>' : ''}${t.gym ? '<span class="tag brand">📍 내 헬스장</span>' : ''}${db.routine && db.routine.tpl === t.id ? '<span class="tag">사용 중</span>' : ''}</div><div class="s">${esc(t.desc)}</div><div class="s">${days.map(d => esc(d.name)).join(' · ')} · 주요 부위 ${ok}/10곳 주 10세트 이상</div></div><span class="chev">›</span></button>`; }).join('')}`;
     app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => go('#/routine/tpl/' + b.dataset.t));
     return;
   }
@@ -2350,7 +2489,22 @@ function renderRoutine(parts = []) {
     if (act === 'plus') { day.items[k].sets = Math.min(10, day.items[k].sets + 1); return done(); }
     if (act === 'rm') { if (day.items.length <= 1) return toast('하루에 최소 1종목은 있어야 해요'); day.items.splice(k, 1); toast('뺐어요'); return done(); }
     if (act === 'addIt') return openPicker(id => { closeSheet(); if (day.items.some(x => x.exId === id)) return toast('이미 있는 운동이에요'); day.items.push({ exId: id, sets: 3 }); done(); });
-    if (act === 'swap') return openSwap(day.items[k].exId, id => { day.items[k].exId = id; delete day.items[k].note; closeSheet(); done(); toast('바꿨어요'); });
+    if (act === 'swapAlt') {
+      const it = day.items[k];
+      const alts = window.TRAIN && window.TRAIN.altsFor ? window.TRAIN.altsFor(it.exId) : [];
+      if (!alts[0]) return toast('바로 바꿀 대체 종목이 없어요. 바꾸기에서 골라 주세요');
+      const a = alts[0], old = it.exId;
+      it.exId = a.id; it.swapReason = a.reason; delete it.note;
+      retargetToday(old, a.id);
+      toast(`${a.name}으로 바꿨어요. ${a.reason}`);
+      return done();
+    }
+    if (act === 'swap') return openSwap(day.items[k].exId, id => {
+      const old = day.items[k].exId;
+      day.items[k].exId = id; delete day.items[k].note; delete day.items[k].swapReason;
+      retargetToday(old, id);
+      closeSheet(); done(); toast('바꿨어요');
+    });
   };
 }
 // 같은 동작(그림 패턴)·같은 부위 운동 → 내 헬스장 기구 먼저
@@ -2372,19 +2526,58 @@ function openSwap(id, onPick) {
   });
 }
 // 오늘 탭: 루틴 카드
-function targetSets(ex, n, prev) {
-  const m = prev && prev.m;
-  let w = null;
-  if (m && ex.type === 'weight' && m.top > 0) { const [, hi] = progRange(ex), inc = minInc(ex), wk = m.work || [m.topReps]; w = wk.every(x => x >= hi) && inc > 0 ? r1(m.top + inc) : m.top; }
-  else if (prev && (ex.type === 'assist' || ex.type === 'bw' || ex.type === 'time' || ex.type === 'cardio')) w = prev.sets[0] ? prev.sets[0].w : null;
-  return Array.from({ length: n }, () => ({ w, r: null }));
+function planRange(ex) {
+  if (window.TRAIN && window.TRAIN.repRange) return window.TRAIN.repRange(ex);
+  return progRange(ex);
+}
+function planSets(ex, n, prev) {
+  const [lo, hi] = planRange(ex), inc = minInc(ex);
+  const work = prev && prev.sets ? prev.sets.filter(s => s.r > 0 && s.done !== false) : [];
+  const row = (w, r) => ({ w, r, done: false });
+  if (ex.type === 'weight' && work.length) {
+    const allTop = work.every(s => s.r >= hi);
+    if (allTop && inc > 0) {
+      const top = (prev.m && prev.m.top) || work[work.length - 1].w;
+      return Array.from({ length: n }, () => row(r1(top + inc), lo));
+    }
+    return Array.from({ length: n }, (_, i) => {
+      const src = work[i] || work[work.length - 1];
+      return row(src.w, Math.min(hi, (src.r || lo) + 1));
+    });
+  }
+  if (work.length && (ex.type === 'assist' || ex.type === 'bw' || ex.type === 'time' || ex.type === 'cardio')) {
+    const allTop = (ex.type === 'assist' || ex.type === 'bw') && work.every(s => s.r >= hi);
+    if (ex.type === 'assist' && allTop) {
+      const low = (prev.m && prev.m.low != null) ? prev.m.low : work[0].w;
+      const nw = Math.max(0, r1((low || 0) - (inc || 0)));
+      return Array.from({ length: n }, () => row(nw, lo));
+    }
+    return Array.from({ length: n }, (_, i) => {
+      const src = work[i] || work[work.length - 1];
+      const rr = (ex.type === 'cardio' || ex.type === 'time') ? src.r : Math.min(hi, (src.r || lo) + 1);
+      return row(src.w, rr);
+    });
+  }
+  return Array.from({ length: n }, () => row(null, lo));
+}
+function targetSets(ex, n, prev) { return planSets(ex, n, prev); }
+function refillItem(it, newId) {
+  const ex = exById(newId);
+  const n = Math.max(1, (it.sets && it.sets.length) || 3);
+  it.exId = newId;
+  it.sets = planSets(ex, n, prevSession(newId, curDate));
+}
+function retargetToday(oldId, newId) {
+  const items = db.workouts[curDate] || [];
+  const it = items.find(x => x.exId === oldId);
+  if (it) refillItem(it, newId);
 }
 function routineTodayHtml() {
   const r = db.routine;
   if (!r) return `<button class="list-item rt-cta" data-go="#/routine/list"><div><div class="t">📋 추천 루틴 보기</div><div class="s">주 3·4·5회 템플릿 · 짐80·파나타 기구로 맞춤</div></div><span class="chev">›</span></button>`;
   const doneIdx = r.log[curDate], today = db.workouts[curDate] || [];
   if (doneIdx != null && r.days[doneIdx]) {
-    const d = r.days[doneIdx], n = d.items.filter(it => today.some(x => x.exId === it.exId && x.sets.some(s => s.r > 0))).length;
+    const d = r.days[doneIdx], n = d.items.filter(it => today.some(x => x.exId === it.exId && x.sets.some(setLogged))).length;
     return `<div class="card rt-today"><div class="rt-dh"><b>📋 오늘 루틴: ${esc(d.name)}</b><span class="muted small">${n}/${d.items.length} 종목 기록</span></div><div class="row" style="margin-top:8px"><button class="btn sm" data-go="#/routine" style="flex:1">루틴 보기</button></div></div>`;
   }
   const sel = rtSel != null && r.days[rtSel] ? rtSel : r.next, d = r.days[sel];
@@ -2394,17 +2587,17 @@ function routineTodayHtml() {
     <button class="btn primary block" id="rtStart" style="min-height:52px">▶ 오늘 루틴 시작 · ${esc(d.name)}</button>
     <div class="muted small" style="margin:6px 2px 0">지난번 무게와 다음 목표(더블 프로그레션)로 미리 채워 드려요.</div></div>`;
 }
-let rtSel = null;
+let rtSel = null, rtDraft = null;
 function startRoutineDay(di) {
   const r = db.routine, d = r.days[di], items = db.workouts[curDate] || (db.workouts[curDate] = []);
   let added = 0;
   for (const it of d.items) {
     if (items.some(x => x.exId === it.exId)) continue;
     const ex = exById(it.exId);
-    items.push({ exId: it.exId, sets: targetSets(ex, it.sets, prevSession(it.exId, curDate)) }); added++;
+    items.push({ exId: it.exId, sets: planSets(ex, it.sets, prevSession(it.exId, curDate)) }); added++;
   }
   r.log[curDate] = di; r.next = (di + 1) % r.days.length; rtSel = null; save(); renderLog();
-  toast(added ? `${d.name} ${added}종목을 채웠어요. 횟수만 입력하세요!` : '이미 다 추가돼 있어요');
+  toast(added ? `${d.name} ${added}종목을 채웠어요. 계획된 무게·횟수를 확인하고 체크하세요!` : '이미 다 추가돼 있어요');
 }
 function bindRoutineToday() {
   const p = $('#rtPick'); if (p) p.onclick = e => { const c = e.target.closest('[data-di]'); if (c) { rtSel = +c.dataset.di; renderLog(); } };
@@ -2453,6 +2646,10 @@ function renderGym() {
 }
 
 // ───────── 시작
+if (window.TRAIN) window.TRAIN.attach({
+  get db() { return db; },
+  exById, allEx, brandRank, save, progRange
+});
 if (window.PT_COACH) window.PT_COACH.attach({
   get db() { return db; },
   exById, metrics, allEx, brandRank, addDays, esc, fmt, r1
@@ -2461,5 +2658,5 @@ route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
-window.__fitlog = { get db() { return db; }, overlays: () => ovStack.map(o => o.type), metrics, sessionsFor, isPlateau, plateauInfo, progRange, minInc, pct: (id, m) => pctValue(exById(id), m), nextTarget, calcTargets, dayTotals, parsePaste, foodById, macrosFor, searchFoods, filterEx, exById, keyMetrics, weeklySets, buildTpl, RT_TPL, pickSlot, swapCands, targetSets, normRoutine, myBrands, myGym, rtVisible, GYMS: window.GYMS, buildReview, reviewFoodOf, pickDietFixes, loggedWeeklySets, pickReviewEx, reviewStall, DAIRY_RE, PT: window.PT_COACH, RX: window.RX };
+window.__fitlog = { get db() { return db; }, save, overlays: () => ovStack.map(o => o.type), metrics, sessionsFor, isPlateau, plateauInfo, progRange, minInc, pct: (id, m) => pctValue(exById(id), m), nextTarget, calcTargets, dayTotals, parsePaste, foodById, macrosFor, searchFoods, filterEx, exById, keyMetrics, weeklySets, buildTpl, RT_TPL, pickSlot, swapCands, targetSets, planSets, setLogged, planRange, normRoutine, myBrands, myGym, rtVisible, GYMS: window.GYMS, buildReview, reviewFoodOf, pickDietFixes, loggedWeeklySets, pickReviewEx, reviewStall, DAIRY_RE, PT: window.PT_COACH, RX: window.RX, TRAIN: window.TRAIN };
 })();
