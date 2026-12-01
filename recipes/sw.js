@@ -1,5 +1,6 @@
-const CACHE = "recipes-v5";
-const ASSETS = ["./", "./index.html", "./css/app.css", "./js/measure.js", "./js/recipes.js", "./js/more-recipes.js", "./js/more-b.js", "./js/more-c.js", "./js/more-d.js", "./js/app.js", "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png"];
+const CACHE = "recipes-v6";
+const ASSETS = ["./", "./index.html", "./css/app.css", "./js/measure.js", "./js/recipes.js", "./js/more-recipes.js", "./js/more-b.js", "./js/more-c.js", "./js/more-d.js", "./js/receipt.js", "./js/app.js", "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png"];
+const OCR_HOSTS = ["cdn.jsdelivr.net", "tessdata.projectnaptha.com"];
 
 self.addEventListener("install", e => {
   e.waitUntil((async () => {
@@ -34,6 +35,17 @@ self.addEventListener("message", e => {
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
+  if (OCR_HOSTS.includes(url.hostname)) {
+    e.respondWith((async () => {
+      const cache = await caches.open(CACHE + "-ocr");
+      const hit = await cache.match(e.request);
+      if (hit) return hit;
+      const res = await fetch(e.request);
+      if (res && res.ok) cache.put(e.request, res.clone());
+      return res;
+    })());
+    return;
+  }
   if (url.origin !== location.origin) return;
   e.respondWith((async () => {
     try {
