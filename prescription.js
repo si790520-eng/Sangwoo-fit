@@ -69,19 +69,18 @@
   function ptGroup(ex) {
     const P = w.PT_COACH;
     if (!P || !ex) return null;
-    const mus = w.FORMS && w.FORMS.musclesFor ? w.FORMS.musclesFor(ex) : { p: [], s: [] };
-    for (const g of P.GROUPS) {
-      if (g.keys.some(k => mus.p.includes(k))) return g;
-    }
-    return null;
+    return typeof P.groupOf === 'function' ? P.groupOf(ex) : null;
   }
+  // 달력 주(월요일~date). 한계는 PT 코치 weekBounds(프로필 반영)와 같은 값.
   function weekInfo(ex, date) {
     const P = w.PT_COACH, g = ptGroup(ex);
     if (!P || !g || !date || typeof P.countWeek !== 'function') return null;
     const week = P.countWeek(date);
     const t = week[g.name] ? week[g.name].t : 0;
     const st = P.weekStatus(g, t);
-    return { group: g, t, st, lo: g.week[0], hi: g.week[1] };
+    const [lo, hi] = P.weekBounds(g);
+    const span = typeof P.weekSpan === 'function' ? P.weekSpan(date).label : '';
+    return { group: g, t, st, lo, hi, span };
   }
   function forEx(ex, opts) {
     const o = opts || {};
@@ -95,15 +94,15 @@
     if (wk) {
       if (wk.st.k === 'high' || wk.t >= wk.hi - 1) {
         setTarget = pre.setLo;
-        hint = `이번 주 ${wk.group.name} ${wk.t}세트로 상한(${wk.hi})에 가까워, 오늘은 ${setTarget}세트로 줄여 권장해요.`;
+        hint = `이번 주${wk.span ? `(${wk.span})` : ''} ${wk.group.name} ${wk.t}세트로 코칭 상한(${wk.hi})에 가까워, 오늘은 ${setTarget}세트로 줄여 권장해요.`;
       } else if (wk.st.k === 'low') {
         setTarget = pre.setHi;
-        hint = `이번 주 ${wk.group.name} ${wk.t}세트라 오늘은 ${setTarget}세트 권장해요.`;
+        hint = `이번 주${wk.span ? `(${wk.span})` : ''} ${wk.group.name} ${wk.t}세트라 오늘은 ${setTarget}세트 권장해요.`;
       } else {
         setTarget = pre.setLo === pre.setHi ? pre.setLo : Math.min(pre.setHi, pre.setLo + 0);
         // mid: compound 3 (lower of 3-4 is already 3). iso mid use 3 (setHi) if volume ok? use setLo+1 if possible mid
         setTarget = pre.kind === 'compound' ? 3 : (pre.setHi >= 3 && pre.kind !== 'cardio' ? 3 : pre.setLo);
-        hint = `이번 주 ${wk.group.name} ${wk.t}세트예요. 오늘은 ${setTarget}세트가 무난해요.`;
+        hint = `이번 주${wk.span ? `(${wk.span})` : ''} ${wk.group.name} ${wk.t}세트예요. 오늘은 ${setTarget}세트가 무난해요.`;
       }
     } else if (pre.kind === 'compound') setTarget = 3;
     else if (pre.kind === 'iso' || pre.kind === 'core') setTarget = 3;
