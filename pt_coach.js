@@ -1,7 +1,9 @@
 /* 핏로그 PT 코치 — 오늘/주간 부위별 세트와 움직임 패턴을 보고
    무리 없이 근성장하는 범위로 안내해요.
-   주간 범위: 대근육 10~18세트, 소근육 8~14세트 (Schoenfeld et al. 2017 주 10세트+ 용량-반응 + 일반적인 코칭 상한).
-   세션 범위: 부위당 4~10세트. 의학적 진단이 아니에요. */
+   주간 = 달력 주(월요일~오늘). 하한 주 10세트+는 Schoenfeld et al. 2017 용량-반응,
+   상한(대근육 18·소근육 14, 프로필에 따라 달라짐)은 회복을 고려한 코칭 범위로 연구가 정한 값이 아니에요.
+   등은 광배·능형이 주동근인 '등 운동'만 세고 보조 0.5는 넣지 않아요(리어델트·페이스풀·Y레이즈·프론트 스쿼트·풀오버 제외).
+   세션 범위: 부위당 4~10세트(코칭 범위). 의학적 진단이 아니에요. */
 (function (w) {
   let api = {};
   function attach(a) { api = a || {}; }
@@ -18,7 +20,7 @@
 
   const GROUPS = [
     { id: 'chest', name: '가슴', keys: ['chest', 'chestU', 'chestL'], week: [10, 18], session: [4, 10], size: 'large' },
-    { id: 'back', name: '등', keys: ['lats', 'rhomboids'], week: [10, 18], session: [4, 10], size: 'large' },
+    { id: 'back', name: '등', keys: ['lats', 'rhomboids'], week: [10, 18], session: [4, 10], size: 'large', primaryOnly: true, exGroup: '등' },
     { id: 'legs', name: '하체', keys: ['quads', 'hams', 'glutes', 'gluteMed', 'calves'], week: [10, 18], session: [4, 10], size: 'large' },
     { id: 'shoulders', name: '어깨', keys: ['frontDelt', 'sideDelt', 'rearDelt'], week: [8, 14], session: [4, 10], size: 'small' },
     { id: 'biceps', name: '이두', keys: ['biceps'], week: [8, 14], session: [4, 10], size: 'small' },
@@ -83,14 +85,33 @@
     const m = metrics(ex, it.sets);
     return m ? m.sets : 0;
   }
+  // 세트가 그 부위에 어떻게 잡히는지: 'p' 주동 1세트, 's' 보조 0.5세트, null 안 셈.
+  // 등은 광배·능형이 주동근인 등 운동만 'p'. 보조 0.5는 넣지 않아요.
+  function roleFor(g, ex, p, s) {
+    if (g.primaryOnly) {
+      return (ex.group === g.exGroup && g.keys.some(k => p.includes(k))) ? 'p' : null;
+    }
+    if (g.keys.some(k => p.includes(k))) return 'p';
+    if (g.keys.some(k => s.includes(k))) return 's';
+    return null;
+  }
+  function rolesOf(ex) {
+    const out = {};
+    if (!ex || ex.type === 'cardio') return out;
+    const { p, s } = mus(ex);
+    for (const g of GROUPS) { const r = roleFor(g, ex, p, s); if (r) out[g.name] = r; }
+    return out;
+  }
+  function groupOf(ex) {
+    const r = rolesOf(ex);
+    return GROUPS.find(g => r[g.name] === 'p') || null;
+  }
   function addTo(map, ex, sets, mode) {
     if (!sets || ex.type === 'cardio') return;
-    const { p, s } = mus(ex);
+    const r = rolesOf(ex);
     for (const g of GROUPS) {
-      const hitP = g.keys.some(k => p.includes(k));
-      const hitS = !hitP && g.keys.some(k => s.includes(k));
-      if (hitP) map[g.name].d += sets;
-      else if (hitS) map[g.name].i += sets;
+      if (r[g.name] === 'p') map[g.name].d += sets;
+      else if (r[g.name] === 's') map[g.name].i += sets;
     }
   }
   function emptyMap() {
@@ -105,13 +126,45 @@
     for (const it of (dbOf().workouts[date] || [])) addTo(map, exById(it.exId), setsOf(it));
     return finalize(map);
   }
+  // 달력 주: 그 날짜가 속한 주의 월요일 ~ 그 날짜(오늘). 최근 7일(rolling)이 아니에요.
+  function dowOf(date) {
+    const q = String(date).split('-').map(Number);
+    return new Date(Date.UTC(q[0], q[1] - 1, q[2])).getUTCDay();
+  }
+  function weekStart(end) { return addDays(end, -((dowOf(end) + 6) % 7)); }
+  function md(date) { const q = String(date).split('-').map(Number); return `${q[1]}/${q[2]}`; }
+  function weekSpan(end) {
+    const start = weekStart(end);
+    return { start, end, label: start === end ? md(end) : `${md(start)}–${md(end)}` };
+  }
+  function weekDates(end) {
+    const out = [], s = weekStart(end);
+    for (let d = s, i = 0; i < 7; i++, d = addDays(s, i)) { if (d > end) break; out.push(d); }
+    return out;
+  }
   function countWeek(end) {
     const map = emptyMap();
-    for (let i = 6; i >= 0; i--) {
-      const date = addDays(end, -i);
+    for (const date of weekDates(end)) {
       for (const it of (dbOf().workouts[date] || [])) addTo(map, exById(it.exId), setsOf(it));
     }
     return finalize(map);
+  }
+  // 이 주간 그 부위로 잡힌 기록 (날짜·종목·세트 수·주동/보조). 체크된(기록된) 세트만.
+  function weekDetails(end, gname) {
+    const g = GROUPS.find(x => x.name === gname);
+    const rows = [];
+    if (!g) return rows;
+    for (const date of weekDates(end)) {
+      for (const it of (dbOf().workouts[date] || [])) {
+        const ex = exById(it.exId);
+        const n = setsOf(it);
+        if (!n) continue;
+        const role = rolesOf(ex)[g.name];
+        if (!role) continue;
+        rows.push({ date, exId: it.exId, name: ex.name, sets: n, role, counted: role === 'p' ? n : n / 2 });
+      }
+    }
+    return rows;
   }
   function todayTotalSets(date) {
     return (dbOf().workouts[date] || []).reduce((a, it) => a + setsOf(it), 0);
@@ -129,13 +182,13 @@
     const [lo, hi] = sessionBounds();
     if (sets < lo) return { k: 'low', label: '부족', hint: `${lo - 1}세트 이하는 자극이 약한 편이에요.` };
     if (sets <= hi) return { k: 'ok', label: '최적', hint: `세션당 ${lo}~${hi}세트가 근성장에 좋아요.` };
-    return { k: 'high', label: '주의', hint: `${hi + 1}세트부터는 정크 볼륨·회복 부담이 커져요.` };
+    return { k: 'high', label: '주의', hint: `${hi + 1}세트부터는 코칭 범위를 넘어요. 연구가 정한 값은 아니고, 한 부위에 몰리면 피로가 쌓이기 쉬워요.` };
   }
   function weekStatus(g, sets) {
     const [lo, hi] = weekBounds(g);
     if (sets < lo) return { k: 'low', label: '부족', hint: `주 ${lo}~${hi}세트를 목표로 해요.` };
     if (sets <= hi) return { k: 'ok', label: '적정', hint: `주 ${lo}~${hi}세트 안에 있어요.` };
-    return { k: 'high', label: '과부하 주의', hint: `주 ${hi}세트를 넘기면 회복을 더 챙기세요.` };
+    return { k: 'high', label: '코칭 상한', hint: `주 ${hi}세트 위는 연구가 정한 상한이 아니라 회복을 고려한 코칭 범위예요. 회복을 더 챙기세요.` };
   }
   function patternsDone(date) {
     const done = {};
@@ -342,15 +395,15 @@
     const week = countWeek(date);
     const today = countToday(date);
     const low = GROUPS.filter(g => weekStatus(g, week[g.name].t).k === 'low')
-      .map(g => ({ name: g.name, t: week[g.name].t, lo: g.week[0], hi: g.week[1], st: weekStatus(g, week[g.name].t) }));
+      .map(g => ({ name: g.name, t: week[g.name].t, lo: weekBounds(g)[0], hi: weekBounds(g)[1], st: weekStatus(g, week[g.name].t) }));
     const tips = patternAdvice(date, today);
     const miss = tips.map(t => t.msg);
     const missShort = tips.map(t => `${t.group} · ${(PAT[t.need] || {}).label || t.need}`);
     let summary;
     if (low.length && missShort.length) {
-      summary = `이번 주 볼륨이 부족한 부위는 ${low.map(g => `${g.name}(${fmt(g.t)}/${g.lo}–${g.hi}세트)`).join(', ')}예요. 오늘은 ${missShort.join(', ')} 패턴이 빠졌어요.`;
+      summary = `이번 주(${weekSpan(date).label}) 볼륨이 부족한 부위는 ${low.map(g => `${g.name}(${fmt(g.t)}/${g.lo}–${g.hi}세트)`).join(', ')}예요. 오늘은 ${missShort.join(', ')} 패턴이 빠졌어요.`;
     } else if (low.length) {
-      summary = `이번 주 볼륨이 부족한 부위는 ${low.map(g => `${g.name}(${fmt(g.t)}/${g.lo}–${g.hi}세트)`).join(', ')}예요. 평소 안 하던 고효율 종목으로 채워 보면 좋아요.`;
+      summary = `이번 주(${weekSpan(date).label}) 볼륨이 부족한 부위는 ${low.map(g => `${g.name}(${fmt(g.t)}/${g.lo}–${g.hi}세트)`).join(', ')}예요. 평소 안 하던 고효율 종목으로 채워 보면 좋아요.`;
     } else if (missShort.length) {
       summary = `주간 세트는 비교적 채워졌어요. 다만 오늘은 ${missShort.join(', ')} 패턴이 빠졌어요.`;
     } else {
@@ -455,7 +508,7 @@
       const top = pick.slice(0, 2);
       const gnames = top.map(x => x.g.name).join('·');
       lines.push(top.length
-        ? `오늘은 최근 7일 볼륨이 적고 충분히 쉰 ${gnames}을 해보면 좋아요. 부위당 4~10세트, 매 세트 마지막에 1~2회 여유(RIR 1~2)를 남기고 멈추세요.`
+        ? `오늘은 이번 주(${weekSpan(date).label}) 볼륨이 적고 최근 하루 이상 쉰 ${gnames}을 해보면 좋아요. 부위당 4~10세트, 매 세트 마지막에 1~2회 여유(RIR 1~2)를 남기고 멈추세요.`
         : '오늘은 컨디션 되는 대근육(가슴·등·하체) 하나와 보조 부위를 조합해 4~10세트로 시작해 보세요.');
       for (const x of top) recs.push(...pickRecs(x.g.name, 2, used, date));
     }
@@ -481,14 +534,31 @@
   }
   function cardHtml(date) {
     const a = buildAdvice(date);
+    const span = weekSpan(date);
     const rows = GROUPS.map(g => {
       const t = a.today[g.name], w = a.week[g.name];
       const ss = sessionStatus(t.d), ws = weekStatus(g, w.t);
+      const [wlo, whi] = weekBounds(g);
+      const det = weekDetails(date, g.name);
+      const detRows = det.length
+        ? det.map(r => `<li><span class="pt-dd">${esc(md(r.date))}</span> <b>${esc(r.name)}</b> <span class="muted">${fmt(r.sets)}세트 · ${r.role === 'p' ? '주동 1세트씩' : '보조 0.5세트씩'} → ${fmt(r.counted)}</span></li>`).join('')
+        : `<li class="muted">이번 주(${esc(span.label)}) ${esc(g.name)}으로 잡힌 기록이 없어요.</li>`;
+      const note = g.primaryOnly
+        ? '등은 광배·능형이 주동근인 등 운동만 세요. 보조 0.5는 넣지 않아요.'
+        : '주동 1세트 + 보조 0.5세트로 세요.';
+      const codeNote = ws.k === 'high' ? `<p class="small pt-hint">${esc(ws.hint)}</p>` : '';
       return `<div class="pt-row" data-g="${g.id}">
-        <span class="pt-n">${g.name}</span>
-        <div class="pt-gauges">
-          <div><span class="muted small">오늘 ${fmt(t.d)}세트</span>${gaugeHtml(t.d, sessionBounds()[0], sessionBounds()[1], 16)}<em class="pt-st ${ss.k}">${ss.label}</em></div>
-          <div><span class="muted small">주간 ${fmt(w.t)}/${weekBounds(g)[0]}–${weekBounds(g)[1]}</span>${gaugeHtml(w.t, weekBounds(g)[0], weekBounds(g)[1], 26)}<em class="pt-st ${ws.k}">${ws.label}</em></div>
+        <button type="button" class="pt-rowbtn" data-pg="${g.id}" aria-expanded="false" aria-label="${g.name} 이번 주 기록 보기">
+          <span class="pt-n">${g.name}</span>
+          <div class="pt-gauges">
+            <div><span class="muted small">오늘 ${fmt(t.d)}세트</span>${gaugeHtml(t.d, sessionBounds()[0], sessionBounds()[1], 16)}<em class="pt-st ${ss.k}">${ss.label}</em></div>
+            <div><span class="muted small">주간 ${esc(span.label)} · ${fmt(w.t)}/${wlo}–${whi}</span>${gaugeHtml(w.t, wlo, whi, 26)}<em class="pt-st ${ws.k}">${ws.label}</em></div>
+          </div>
+        </button>
+        <div class="pt-det hidden" id="ptd-${g.id}">
+          ${codeNote}
+          <p class="muted small" style="margin:6px 0 4px">이번 주(${esc(span.label)}) ${esc(g.name)} 세트로 잡힌 기록 · ${esc(note)}</p>
+          <ul class="pt-dl">${detRows}</ul>
         </div>
       </div>`;
     }).join('');
@@ -510,7 +580,7 @@
         <p class="small" style="margin:8px 0 10px">${a.body.map(esc).join(' ')}</p>
         ${prof}
         ${recHtml}
-        <div class="pt-legend muted small">세션 적정 ${ss[0]}~${ss[1]}세트 · 주간 대근육 ${wl[0]}~${wl[1]} · 소근육 ${ws[0]}~${ws[1]} (초록 띠). 보조 세트는 0.5로 세요.</div>
+        <div class="pt-legend muted small">세션 적정 ${ss[0]}~${ss[1]}세트 · 주간 대근육 ${wl[0]}~${wl[1]} · 소근육 ${ws[0]}~${ws[1]} (초록 띠). 주간은 달력 주(월요일~오늘, ${esc(span.label)})예요. 가슴·하체 등은 주동 1세트 + 보조 0.5세트로 세지만, 등은 광배·능형이 주동근인 등 운동만 세요(리어델트·페이스풀·Y레이즈·프론트 스쿼트·풀오버는 등에 넣지 않아요). 주 10세트 이상은 연구(Schoenfeld 2017), 띠 위쪽 「코칭 상한」과 세션 「주의」(${ss[1]}세트 초과)는 회복을 고려한 코칭 범위이고 연구가 정한 값이 아니에요. 부위 줄을 누르면 이번 주 기록이 펼쳐져요.</div>
         <div class="pt-table">${rows}</div>
         <p class="muted small" style="margin:8px 0 0">매 세트 한계까지 밀지 말고 RIR 1~2(RPE 8~9, 마지막에 1~2개 더 할 수 있는 힘)를 남기세요. 더블 프로그레션으로 진행하세요. 모든 세트에서 목표 횟수 상단을 채우면 다음번에 무게를 한 단계만 올리면 돼요. 매번 올릴 필요는 없어요. 통증·찌릿함이 있으면 즉시 멈추고 전문가와 상담하세요. 의학적 진단이 아니에요. <a href="#/evidence">근거</a></p>
       </div>
@@ -542,6 +612,21 @@
     };
     apply(w.__ptOpen !== false);
     if (tog) tog.onclick = () => { w.__ptOpen = !(w.__ptOpen !== false); apply(w.__ptOpen); };
+    card.querySelectorAll('.pt-rowbtn[data-pg]').forEach(b => {
+      if (w.__ptRows && w.__ptRows[b.dataset.pg]) {
+        const d0 = card.querySelector('#ptd-' + b.dataset.pg);
+        if (d0) { d0.classList.remove('hidden'); b.setAttribute('aria-expanded', 'true'); }
+      }
+      b.onclick = () => {
+        const d = card.querySelector('#ptd-' + b.dataset.pg);
+        if (!d) return;
+        const open = d.classList.contains('hidden');
+        d.classList.toggle('hidden', !open);
+        b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (!w.__ptRows) w.__ptRows = {};
+        w.__ptRows[b.dataset.pg] = open;
+      };
+    });
     card.querySelectorAll('.pt-rec[data-ex]').forEach(b => {
       b.onclick = () => { if (onAdd) onAdd(b.dataset.ex); };
     });
@@ -549,7 +634,7 @@
 
   w.PT_COACH = {
     attach,
-    GROUPS, PAT, HIGH_EFF, sessionStatus, weekStatus, countToday, countWeek, todayTotalSets,
+    GROUPS, PAT, HIGH_EFF, sessionStatus, weekStatus, countToday, countWeek, weekStart, weekSpan, weekDates, weekDetails, groupOf, rolesOf, todayTotalSets,
     patternsDone, buildAdvice, cardHtml, intensityHtml, bindCard, pickRecs, recLine,
     pickHighEff, historyMap, diagnose, completeSection, bindComplete, weekBounds, sessionBounds, sessionStatus, weekStatus
   };

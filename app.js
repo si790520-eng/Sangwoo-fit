@@ -592,17 +592,16 @@ function pickDietFixes(needK, needP) {
   if (!picks.length && (needP > 5 || needK > 80)) add(all[0]);
   return picks;
 }
+// 달력 주(월요일~end). 최근 7일(rolling)이 아니에요.
 function loggedWeeklySets(end) {
-  const days = [];
-  for (let i = 6; i >= 0; i--) {
-    const date = addDays(end, -i);
-    days.push({
-      items: (db.workouts[date] || []).map(it => {
-        const m = metrics(exById(it.exId), it.sets);
-        return { exId: it.exId, sets: m ? m.sets : 0 };
-      }).filter(it => it.sets > 0)
-    });
-  }
+  const P = window.PT_COACH;
+  const dates = P && P.weekDates ? P.weekDates(end) : Array.from({ length: 7 }, (_, i) => addDays(end, i - 6));
+  const days = dates.map(date => ({
+    items: (db.workouts[date] || []).map(it => {
+      const m = metrics(exById(it.exId), it.sets);
+      return { exId: it.exId, sets: m ? m.sets : 0 };
+    }).filter(it => it.sets > 0)
+  }));
   return weeklySets(days);
 }
 function pickReviewEx(cat, used) {
@@ -718,10 +717,10 @@ function buildReview(date) {
   if (he && he.html) {
     nextHtml = he.html;
   } else if (next.length) {
-    nextHtml = next.map(n => `<div class="rv-food"><b>${esc(n.group)}</b> <span class="muted">최근 7일 ${fmt(n.week)}/10세트</span><div style="margin-top:4px">${esc(n.name)} 추천해요.</div></div>`).join('');
-    nextHtml = `<p>최근 7일 기준으로 아직 10세트가 안 채워진 부위가 있어요. 머신·케이블·덤벨 위주로 골라 봤어요.</p>${nextHtml}`;
+    nextHtml = next.map(n => `<div class="rv-food"><b>${esc(n.group)}</b> <span class="muted">이번 주(월~오늘) ${fmt(n.week)}/10세트</span><div style="margin-top:4px">${esc(n.name)} 추천해요.</div></div>`).join('');
+    nextHtml = `<p>이번 주(월요일~오늘) 기준으로 아직 10세트가 안 채워진 부위가 있어요. 머신·케이블·덤벨 위주로 골라 봤어요.</p>${nextHtml}`;
   } else {
-    nextHtml = '<p>최근 7일 주요 부위가 고르게 채워졌어요. 잘하고 있어요! 회복이 괜찮으면 약했던 보조 동작을 하나만 더 넣어도 좋아요.</p>';
+    nextHtml = '<p>이번 주(월요일~오늘) 주요 부위가 고르게 채워졌어요. 잘하고 있어요! 회복이 괜찮으면 약했던 보조 동작을 하나만 더 넣어도 좋아요.</p>';
   }
   let dietHtml;
   if (!t) {
@@ -1406,7 +1405,7 @@ function renderSettings() {
       <p class="small" style="margin:0">아이폰: 사파리 하단 <b>공유</b> → <b>홈 화면에 추가</b><br>안드로이드: 크롬 메뉴(⋮) → <b>홈 화면에 추가</b> 또는 <b>앱 설치</b><br><span class="muted">한 번 열고 나면 인터넷 없이도 동작해요.</span></p></div>
     <button class="btn block" id="evBtn" style="margin-bottom:12px">📚 계산·음식 데이터 근거 (논문·출처)</button>
     <button class="btn danger block" id="wipe">전체 기록 삭제</button>
-    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v20 · 상우님 전용 💪</p>`;
+    <p class="muted small" style="text-align:center;margin-top:16px">핏로그 v21 · 상우님 전용 💪</p>`;
   $('#evBtn').onclick = () => go('#/evidence');
   const fname = () => `fitlog-backup-${todayStr()}.json`;
   const markBackup = () => { db.meta.lastBackup = todayStr(); save(); };
@@ -1525,12 +1524,12 @@ function renderEvidence() {
       <p class="small"><a href="https://strengthlevel.com/strength-standards" target="_blank" rel="noopener">strengthlevel.com/strength-standards</a><br><a href="https://exrx.net/Testing/WeightLifting/StrengthStandards" target="_blank" rel="noopener">exrx.net/Testing/WeightLifting/StrengthStandards</a></p></div>
     <div class="card ev"><h3>🖼️ 자세 그림</h3><p class="small">자세 그림은 앱이 직접 그린 단순화한 그림이에요(인터넷 없이 동작). 관절 각도·움직임 경로는 일반적인 동작 설명을 바탕으로 했고, 사람마다 체형에 따라 바른 자세가 조금씩 달라요. 처음 하는 동작은 트레이너에게 확인받는 걸 추천해요.</p></div>
     <div class="card ev"><h3>📋 추천 루틴은 어떻게 짰나요?</h3>
-      <p class="small"><b>주간 세트</b>: Schoenfeld, Ogborn, Krieger (2017) 메타분석에서, 세트가 많을수록 근육이 더 늘어나는 용량-반응 관계가 나타났고 근육마다 <b>주 10세트 이상</b>이 5세트 미만·5~9세트보다 근비대 효과가 유의하게 컸어요${ref('vol')}. 루틴 화면은 부위마다 <b>주 10~20세트</b>를 참고 범위로 보여 줘요. PT 코치는 대근육(가슴·등·하체) <b>주 10~18세트</b>, 소근육(어깨·팔·코어) <b>주 8~14세트</b>, 한 세션 부위당 <b>4~10세트</b>로 조금 더 타이트하게 안내해요. 이 상한(18·14·10)은 위 연구가 정한 값이 아니라, 용량-반응 경향과 회복 한계를 반영한 실전 코칭 범위예요.</p>
+      <p class="small"><b>주간 세트</b>: Schoenfeld, Ogborn, Krieger (2017) 메타분석에서, 세트가 많을수록 근육이 더 늘어나는 용량-반응 관계가 나타났고 근육마다 <b>주 10세트 이상</b>이 5세트 미만·5~9세트보다 근비대 효과가 유의하게 컸어요${ref('vol')}. 루틴 화면은 부위마다 <b>주 10~20세트</b>를 참고 범위로 보여 줘요. PT 코치는 대근육(가슴·등·하체) <b>주 10~18세트</b>, 소근육(어깨·팔·코어) <b>주 8~14세트</b>, 한 세션 부위당 <b>4~10세트</b>로 조금 더 타이트하게 안내해요. 이 상한(18·14·10)은 위 연구가 정한 값이 아니라, 용량-반응 경향과 회복 한계를 반영한 실전 코칭 범위예요. 그래서 상한을 넘으면 「과부하」라고 하지 않고 「코칭 상한」으로 표시해요. 연구로 뒷받침되는 건 하한(주 10세트 이상)뿐이에요. PT 코치의 <b>주간은 달력 주(월요일~오늘)</b>이고, 부위 줄을 누르면 그 주에 잡힌 기록(날짜·종목·세트·주동/보조)을 볼 수 있어요. 가슴·하체 등은 주동 1세트 + 보조 0.5세트로 세고(0.5는 어림 규칙), <b>등은 광배·능형이 주동근인 등 운동만</b> 세어서 리어델트·페이스풀·Y레이즈·프론트 스쿼트·풀오버(가슴 주동)는 등에 넣지 않아요. 이 구분 자체는 코칭 관행이고, 논문이 정한 계산법은 아니에요.</p>
       <p class="small"><b>강도(RIR 1~2)</b>: Robinson 등 (2024) 메타회귀에서는 실패 지점(RIR 0)에 가까울수록 근비대가 조금 더 커지는 경향이 있었어요. 다만 분석이 탐색적이고 RIR을 사후에 추정해서, 정확한 용량-반응은 저자들도 아직 분명하지 않다고 밝혔어요${ref('robinson')}. 앱이 권하는 <b>RIR 1~2(RPE 8~9)</b>는 “실패와 똑같이 좋다”는 연구 결과가 아니라, 실패에 가까운 높은 자극을 유지하면서 피로·관절 부담을 줄이려는 실전 코칭 타협이에요. 더블 프로그레션(횟수 상단을 채운 뒤에만 무게를 올림)도 같은 맥락이에요. 통증·찌릿함은 즉시 중단하고 전문가와 상담하세요. 의학적 진단이 아니에요.</p>
       <p class="small"><b>신장성·장근 길이 자극</b>: 근육이 길게 늘어난 위치에서 힘을 내는 훈련이 근비대에 유리할 수 있다는 연구가 있어요. Maeo 등 (2021)은 시티드 레그컬이 라잉 레그컬보다 햄스트링 근비대가 유의하게 컸다고 보고했어요(전체 햄스트링 부피 +14% vs +9%)${ref('maeo21')}. Maeo 등 (2023)은 오버헤드 트라이셉스 익스텐션이 팔 내린 중립 위치보다 삼두 장두 근비대가 약 1.5배 컸다고 보고했어요${ref('maeo23')}. Wolf 등 (2023)은 <b>International Journal of Strength and Conditioning</b>(스포츠메디슨이 아님) 메타분석에서, 전체적으로는 전체 가동범위가 약간 유리했고, 하위분석에서는 장근 길이에서 수행하는 부분 가동범위가 근비대에 유리할 수 있다고 봤어요. 하위분석 표본이 적어 잠정적 결과예요${ref('wolf23')}. 운동 완료 추천은 이 원리와 해당 논문이 직접 비교한 종목(시티드 레그컬, 오버헤드 익스텐션)을 우선해요.</p>
       <p class="small" id="evRx"><b>반복 범위</b>: Schoenfeld, Grgic, Ogborn, Krieger (2017) 메타분석에서, 저부하(≤60% 1RM)와 고부하(>60% 1RM) 모두 <b>실패 근처까지</b> 수행하면 근비대는 비슷했고, 1RM 근력은 고부하가 더 컸어요${ref('load17')}. 그래서 앱은 복합 프리웨이트를 6~10회, 머신 복합을 8~12회, 고립을 10~15회(이미 12회 이상이던 종목은 그대로)로 나눠 근비대와 근력 자극을 같이 노려요. 횟수 자체보다 실패에 가까운 노력이 더 중요해요.</p>
       <p class="small"><b>휴식</b>: Schoenfeld 등 (2016)은 훈련된 남성을 대상으로 세트 사이 휴식 3분과 1분을 비교했을 때, 3분 쪽이 근력(벤치·스쿼트 1RM)과 앞허벅지 근두께 증가가 더 컸어요${ref('rest16')}. 삼두 두께는 3분 쪽이 커지는 경향만 있었어요(p=0.06). 앱은 대근육 복합에 2~3분, 머신·보조 복합에 90초~2분, 고립·코어에 60~90초(코어는 60초)를 권해요. 고립의 짧은 휴식은 이 연구가 고립만 따로 비교한 결과는 아니고, 복합 운동의 3분 우위를 참고한 실전 구분이에요.</p>
-      <p class="small"><b>종목당 세트 수</b>: 종목마다 2~4세트(복합 3~4, 머신·보조 3, 고립·코어 2~3)는 위 논문들이 “이 종목은 반드시 N세트”라고 정한 값이 아니에요. 주간 부위 볼륨(주 10세트 이상, 코칭 상한 대근육 18·소근육 14)${ref('vol')}을 한 세션·한 종목으로 나눈 실전 범위예요. 이번 주 해당 부위가 이미 상한에 가까우면 권장 세트를 하한으로, 부족하면 상한으로 안내해요.</p>
+      <p class="small"><b>종목당 세트 수</b>: 종목마다 2~4세트(복합 3~4, 머신·보조 3, 고립·코어 2~3)는 위 논문들이 “이 종목은 반드시 N세트”라고 정한 값이 아니에요. 주간 부위 볼륨(주 10세트 이상, 코칭 상한 대근육 18·소근육 14)${ref('vol')}을 한 세션·한 종목으로 나눈 실전 범위예요. 이번 주(월요일~오늘) 해당 부위가 이미 코칭 상한에 가까우면 권장 세트를 하한으로, 부족하면 상한으로 안내해요.</p>
       <p class="small"><b>빈도</b>: 같은 양을 기준으로 부위마다 <b>주 2번 이상</b> 훈련하는 쪽이 주 1번보다 근비대에 유리했어요${ref('freq')}. 그래서 3·4·5회 루틴 모두 큰 부위를 주 2번씩 넣었어요. 주 3번이 2번보다 더 나은지는 그 연구에서 아직 결론이 나지 않았어요.</p>
       <p class="small"><b>세트 세는 법</b>: 그 부위가 주동근이면 1세트, 보조근이면 0.5세트로 세요. 0.5는 널리 쓰이는 어림 규칙이고 정확한 값은 아니에요. 반복 범위·휴식은 위의 더블 프로그레션 규칙과 같아요(다관절 머신 1분 30초~2분, 고립 1~1분 30초).</p></div>
     <div class="card ev"><h3>🏷️ 짐80·파나타 기구 목록 출처</h3>
