@@ -1,11 +1,12 @@
 (function () {
-  window.__JIPBAP_BUILD = "recipes-v6";
+  window.__JIPBAP_BUILD = "recipes-v7";
   const FRIDGE_KEY = "recipes.fridge.v1";
   const CUSTOM_KEY = "recipes.custom.v1";
   const INTRO_KEY = "recipes.intro.v1";
   const MEASURE_KEY = "recipes.measure.v1";
   const UNDO_KEY = "recipes.cookUndo.v1";
   const SHOP_KEY = "recipes.shopExtra.v1";
+  const ADAPT_KEY = "recipes.adapt.v1";
   const Kit = globalThis.RecipeKit;
   const CATS = ["한식", "양식", "중식", "일식", "고단백·밀프렙"];
   const FCATS = ["양념", "채소", "고기·단백질", "기타"];
@@ -274,8 +275,21 @@
     const buy = Math.max(stepOf(unit, cur), roundQty(target - cur));
     return { qty: buy > 0 ? buy : stepOf(unit, cur), unit, target };
   }
-  function allRecipes() { return [...(globalThis.RECIPES || []), ...loadCustom()]; }
+  function loadAdapt() {
+    try { const d = JSON.parse(localStorage.getItem(ADAPT_KEY) || "{}"); return d && typeof d === "object" ? d : {}; }
+    catch { return {}; }
+  }
+  function saveAdapt(book) { localStorage.setItem(ADAPT_KEY, JSON.stringify(book)); }
+  function adaptState(id) { return loadAdapt()[id] || null; }
+  function resolveRecipe(base) {
+    const state = adaptState(base.id);
+    if (!state || state.current === 1) return base;
+    const ver = (state.versions || []).find(v => v.n === state.current);
+    return ver && ver.recipe ? ver.recipe : base;
+  }
+  function allRecipes() { return [...(globalThis.RECIPES || []), ...loadCustom()].map(resolveRecipe); }
   function findRecipe(id) { return allRecipes().find(r => r.id === id); }
+  function baseRecipe(id) { return [...(globalThis.RECIPES || []), ...loadCustom()].find(r => r.id === id); }
   function measureMode() { return localStorage.getItem(MEASURE_KEY) === "spoon" ? "spoon" : "life"; }
 
   function namesMatch(fridgeName, key) {
@@ -804,6 +818,70 @@
     const m = String(s || "").match(/(\d+(?:\.\d+)?)/);
     return m ? m[1] : "—";
   }
+  function currentChanges(id) {
+    const state = adaptState(id);
+    if (!state) return [];
+    const ver = (state.versions || []).find(v => v.n === state.current);
+    return ver && ver.changes ? ver.changes : [];
+  }
+  function versionBar(id) {
+    const state = adaptState(id);
+    if (!state || !(state.versions || []).length) return "";
+    const buttons = state.versions.map(v => `<button type="button" class="qchip${v.n === state.current ? " on" : ""}" data-ver="${v.n}">v${v.n}${v.base ? " 원래" : ""}</button>`).join("");
+    return `<div class="verrow">${buttons}<button type="button" class="linkish" id="revertBtn">원래 레시피로</button></div>`;
+  }
+  function diffBox(id) {
+    const changes = currentChanges(id);
+    if (!changes.length) return "";
+    return `<div class="diff"><b>바뀐 점</b>${changes.map(c => `<p><span>${esc(c.name)}</span> ${esc(c.before)} → ${esc(c.after)}</p>`).join("")}</div>`;
+  }
+  function setAdaptVersion(id, n) {
+    const book = loadAdapt();
+    if (!book[id]) return;
+    book[id].current = n;
+    saveAdapt(book);
+    detailView(id);
+  }
+  function openAdapt(recipe) {
+    const sheet = document.createElement("div");
+    sheet.className = "sheet";
+    const chips = (globalThis.AdaptKit ? AdaptKit.REASONS : []).map(([rid, label]) => `<button type="button" class="qchip" data-reason="${esc(rid)}">${esc(label)}</button>`).join("");
+    sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">
+      <h2 class="page-h">왜 별로예요?</h2>
+      <p class="note">여러 개 골라도 돼요. 확인하면 이 화면 양이 바로 바뀌고, 이 폰에만 저장돼요.</p>
+      <div class="filter-row">${chips}</div>
+      <div class="field"><label for="adaptNote">더 적을 말</label><textarea id="adaptNote" maxlength="80" placeholder="예: 간장만 더 줄여 주세요"></textarea></div>
+      <button class="btn primary block" type="button" id="adaptYes">이대로 바꾸기</button>
+      <button class="btn block" type="button" id="adaptNo" style="margin-top:8px">닫기</button>
+    </div>`;
+    document.body.appendChild(sheet);
+    const picked = new Set();
+    sheet.querySelectorAll("[data-reason]").forEach(b => b.onclick = () => {
+      if (picked.has(b.dataset.reason)) picked.delete(b.dataset.reason);
+      else picked.add(b.dataset.reason);
+      b.classList.toggle("on", picked.has(b.dataset.reason));
+    });
+    const close = () => sheet.remove();
+    sheet.onclick = e => { if (e.target === sheet) close(); };
+    $("#adaptNo", sheet).onclick = close;
+    $("#adaptYes", sheet).onclick = () => {
+      const note = $("#adaptNote", sheet).value.trim();
+      if (!picked.size && !note) { toast("이유를 골라 주세요"); return; }
+      const fridgeNames = loadFridge().filter(itemAvailable).map(i => i.name);
+      const current = findRecipe(recipe.id) || recipe;
+      const result = AdaptKit.apply(current, [...picked], note, fridgeNames);
+      const book = loadAdapt();
+      const state = book[recipe.id] || { current: 1, versions: [{ n: 1, base: true, changes: [] }] };
+      const n = state.versions.reduce((m, v) => Math.max(m, v.n), 1) + 1;
+      state.versions.push({ n, reasons: [...picked], note, at: Date.now(), changes: result.changes, recipe: result.recipe });
+      state.current = n;
+      book[recipe.id] = state;
+      saveAdapt(book);
+      close();
+      toast("레시피를 바꿨어요 · v" + n);
+      detailView(recipe.id);
+    };
+  }
   function detailView(id) {
     const r = findRecipe(id);
     if (!r) { go("#/"); return; }
@@ -812,12 +890,13 @@
     tabOn("");
     const fridge = loadFridge();
     const ings = r.ingredients || [];
+    const changed = new Set(currentChanges(r.id).map(c => c.name));
     const row = (i, idx) => {
       const owned = i.water ? true : hasIng(fridge, i);
       const cls = i.water || i.optional ? "" : owned ? "have" : "lack";
       const home = shortHome(i);
-      return `<tr>
-        <td><label class="ingcheck"><input type="checkbox"><i class="dot ${cls}"></i><span>${esc(i.name)}${i.optional ? " <small>선택</small>" : ""}</span></label></td>
+      return `<tr class="${changed.has(i.name) ? "chg" : ""}">
+        <td><label class="ingcheck"><input type="checkbox"><i class="dot ${cls}"></i><span>${esc(i.name)}${changed.has(i.name) ? " · 바뀜" : ""}${i.optional ? " <small>선택</small>" : ""}</span></label></td>
         <td>${esc(i.amount || "—")}${home ? `<span class="hm">${esc(home)}</span>` : ""}</td>
       </tr>`;
     };
@@ -845,6 +924,9 @@
           <div><b>${bigNum(r.protein)}g</b><span>단백질 추정치</span></div>
         </div>
       </section>
+      <button class="btn block" type="button" id="adaptBtn">이 레시피 별로예요 · 바꿔줘</button>
+      ${versionBar(r.id)}
+      ${diffBox(r.id)}
       <div class="sumtools">
         <button type="button" class="linkish" id="togMeasure">${measureMode() === "life" ? "밥숟가락으로 보는 중" : "계량스푼으로 보는 중"}</button>
       </div>
@@ -867,6 +949,10 @@
       ${r.custom ? `<div class="row" style="margin-top:14px"><button class="btn" type="button" id="edit">수정</button><button class="danger" type="button" id="del">삭제</button></div>` : ""}
       <div class="cooksticky"><button class="btn primary block" type="button" id="cookBtn">요리 완료</button></div>`;
     $("#togMeasure").onclick = () => { localStorage.setItem(MEASURE_KEY, measureMode() === "life" ? "spoon" : "life"); detailView(id); };
+    $("#adaptBtn").onclick = () => openAdapt(r);
+    view.querySelectorAll("[data-ver]").forEach(b => b.onclick = () => setAdaptVersion(id, Number(b.dataset.ver)));
+    const revertBtn = $("#revertBtn");
+    if (revertBtn) revertBtn.onclick = () => setAdaptVersion(id, 1);
     view.querySelectorAll("[data-cut]").forEach(b => b.onclick = () => {
       const box = $("#cut" + b.dataset.cut);
       const open = box.hidden;
