@@ -1,5 +1,5 @@
-const CACHE = "recipes-v6";
-const ASSETS = ["./", "./index.html", "./css/app.css", "./js/measure.js", "./js/recipes.js", "./js/more-recipes.js", "./js/more-b.js", "./js/more-c.js", "./js/more-d.js", "./js/receipt.js", "./js/app.js", "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png"];
+const CACHE = "recipes-v7";
+const ASSETS = ["./", "./index.html", "./css/app.css", "./js/measure.js", "./js/recipes.js", "./js/more-recipes.js", "./js/more-b.js", "./js/more-c.js", "./js/more-d.js", "./js/receipt.js", "./js/adapt.js", "./js/app.js", "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png"];
 const OCR_HOSTS = ["cdn.jsdelivr.net", "tessdata.projectnaptha.com"];
 
 self.addEventListener("install", e => {

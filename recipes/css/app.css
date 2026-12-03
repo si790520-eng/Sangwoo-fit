@@ -505,6 +505,14 @@ h2.page-h { font-size: 20px; margin-bottom: 8px; }
 .shop-row small { display: block; color: var(--muted); font-weight: 700; }
 .shop-row em { font-style: normal; font-weight: 800; }
 .shop-row input[type="checkbox"] { width: 22px; height: 22px; }
+#adaptBtn { margin: 4px 0 8px; }
+.verrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+.diff { background: #fff6ea; border-radius: 14px; padding: 10px 12px; margin: 0 0 12px; }
+.diff b { display: block; margin-bottom: 4px; }
+.diff p { margin: 4px 0; font-size: 15px; }
+.diff span { font-weight: 800; }
+.ingtable tr.chg td { background: #fff1e4; }
+textarea { width: 100%; min-height: 72px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: #fff; }
 .scan-btn { display: flex; align-items: center; justify-content: center; margin: 0 0 12px; position: relative; }
 .scan-btn input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
 .scan-row {
